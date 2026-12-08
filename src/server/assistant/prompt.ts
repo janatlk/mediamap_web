@@ -142,7 +142,7 @@ ${glossary.join("\n")}
 - ${dict.searchPage.title} — ${p("/search")}: ${dict.searchPage.lead}
 - ${about.title} — ${p("/about")}
 - ${dict.contactsPage.title} — ${p("/contacts")}: ${dict.contactsPage.lead}
-  Telegram: ${CONTACTS.telegram}; e-mail: ${CONTACTS.email}; ${dict.contactsPage.phoneTitle}: ${CONTACTS.phone}`;
+  Telegram: ${CONTACTS.telegram}; e-mail: ${CONTACTS.email}${CONTACTS.phone ? `; ${dict.contactsPage.phoneTitle}: ${CONTACTS.phone}` : ""}`;
 }
 
 function materialsBlock({ cases, news }: Materials): string {

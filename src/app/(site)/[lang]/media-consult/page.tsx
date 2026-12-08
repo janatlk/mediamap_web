@@ -5,6 +5,8 @@ import { ArrowUpRight, Mail, MapPin, Phone } from "lucide-react";
 import LangTag from "@/components/fund/LangTag";
 import ProjectCard from "@/components/fund/ProjectCard";
 import { langNote } from "@/components/fund/format";
+import { currentUser } from "@/lib/auth";
+import { canEditContent } from "@/lib/enums";
 import { paragraphs } from "@/lib/fund-rules";
 import { isReadyLanguage } from "@/lib/i18n";
 import { getContent } from "@/server/content";
@@ -27,12 +29,17 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
   const { lang } = await params;
   if (!isReadyLanguage(lang)) return {};
   const page = (await getContent(lang)).mediaConsultPage;
-  return { title: page.title, description: page.lead };
+  return { title: page.title, description: page.lead, robots: { index: false, follow: false } };
 }
 
 export default async function MediaConsultPage({ params }: { params: Promise<Params> }) {
   const { lang } = await params;
   if (!isReadyLanguage(lang)) notFound();
+
+  // Страница фонда снята для посетителей (декабрь 2026): её видят только
+  // редакторы — для предпросмотра того, что правят в панели (/admin/fund).
+  const viewer = await currentUser();
+  if (!viewer || !canEditContent(viewer.role)) notFound();
 
   const [dict, fund] = await Promise.all([getContent(lang), loadFundPage(lang)]);
   const page = dict.mediaConsultPage;

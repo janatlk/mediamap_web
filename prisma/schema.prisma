@@ -828,3 +828,31 @@ model FundProfile {
 
   @@map("fund_profile")
 }
+
+/// Обратная связь из Telegram-бота: «Написать нам» (декабрь 2026).
+///
+/// Человек пишет вопрос боту, бот отдаёт его сюда, проверяющий отвечает в
+/// панели (/admin/feedback), бот доставляет ответ в тот же чат.
+///
+/// Анонимность та же, что у сообщений о нарушениях: номера чата здесь нет.
+/// replyTo — адрес обратной доставки, зашифрованный ключом, который есть
+/// только у бота. Сайт и команда не могут узнать по нему, кто писал.
+model Feedback {
+  id      Int    @id @default(autoincrement())
+  /// Язык интерфейса бота у человека: ru | ky.
+  lang    String @default("ru")
+  text    String
+  replyTo String
+
+  reply       String?
+  repliedAt   DateTime?
+  repliedById Int?
+  /// Ответ доставлен в Telegram. Пока нет — бот заберёт его при следующем опросе.
+  delivered   Boolean   @default(false)
+  deliveredAt DateTime?
+
+  createdAt DateTime @default(now())
+
+  @@index([delivered, repliedAt])
+  @@map("feedback")
+}

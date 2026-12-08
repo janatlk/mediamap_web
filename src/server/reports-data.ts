@@ -54,6 +54,11 @@ export type ReportRow = {
   /** Статья закона, под которую случай может подпадать. Null — не нашлось. */
   law: ReportLaw | null;
   /**
+   * Есть ли в тексте некорректное слово о людях с инвалидностью. Сама
+   * рекомендация — полный текст проекта из словаря, а не эта строка.
+   */
+  terminology: string | null;
+  /**
    * Ответ модели по каждому виду в отдельности.
    *
    * Проверяющему это нужнее общего вердикта. Заявитель выбирает вид сам, и
@@ -275,6 +280,7 @@ function toRow(row: {
   aiTypeChecks: string | null;
   aiMarkers: string | null;
   aiLaw: string | null;
+  aiTerminology: string | null;
   violationType: { slug: string };
   reviewedBy: { name: string | null; email: string } | null;
   attachments: {
@@ -324,6 +330,7 @@ function toRow(row: {
     aiExtractedText: row.aiExtractedText,
     markers: markersOf(row.aiMarkers),
     law: parseLaw(row.aiLaw),
+    terminology: row.aiTerminology,
     checks: parseChecks(row.aiTypeChecks),
     claim: check?.claim ?? null,
     factVerdict: check?.factVerdict ?? null,

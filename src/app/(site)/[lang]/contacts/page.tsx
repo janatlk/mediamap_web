@@ -31,6 +31,7 @@ function Channel({
   value,
   href,
   external,
+  qr,
 }: {
   icon: React.ReactNode;
   title: string;
@@ -38,6 +39,7 @@ function Channel({
   value: string;
   href: string;
   external?: boolean;
+  qr?: { src: string; alt: string };
 }) {
   return (
     <li className="bg-paper">
@@ -48,6 +50,17 @@ function Channel({
 
         <h2 className="mt-4 text-lg">{title}</h2>
         <p className="mt-2 flex-1 text-sm text-muted">{body}</p>
+
+        {qr ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={qr.src}
+            alt={qr.alt}
+            width={160}
+            height={160}
+            className="mt-5 h-40 w-40 rounded-xs border border-line bg-white p-2"
+          />
+        ) : null}
 
         <a
           href={href}
@@ -82,14 +95,17 @@ export default async function ContactsPage({
       <h1 className="text-3xl sm:text-4xl">{page.title}</h1>
       <p className="mt-4 max-w-prose text-lg text-muted">{page.lead}</p>
 
-      <ul className="mt-10 grid gap-px bg-line sm:grid-cols-3">
+      <ul className={`mt-10 grid gap-px bg-line ${CONTACTS.phone ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
         <Channel
           icon={<Send className="h-5 w-5" />}
           title={page.telegramTitle}
           body={page.telegramBody}
-          value={page.telegramAction}
+          value={`${page.telegramAction} ${CONTACTS.telegramName}`}
           href={CONTACTS.telegram}
           external
+          // QR — для тех, кто открыл сайт на компьютере: навёл телефон и
+          // попал в бота, не набирая имя руками.
+          qr={{ src: CONTACTS.telegramQr, alt: page.telegramQrAlt }}
         />
         <Channel
           icon={<Mail className="h-5 w-5" />}
@@ -98,13 +114,17 @@ export default async function ContactsPage({
           value={CONTACTS.email}
           href={`mailto:${CONTACTS.email}`}
         />
-        <Channel
-          icon={<Phone className="h-5 w-5" />}
-          title={page.phoneTitle}
-          body={page.phoneBody}
-          value={CONTACTS.phone}
-          href={phoneHref}
-        />
+        {/* Пустой номер — карточки нет вовсе: «позвоните нам» без номера
+            хуже, чем две карточки вместо трёх. */}
+        {CONTACTS.phone ? (
+          <Channel
+            icon={<Phone className="h-5 w-5" />}
+            title={page.phoneTitle}
+            body={page.phoneBody}
+            value={CONTACTS.phone}
+            href={phoneHref}
+          />
+        ) : null}
       </ul>
 
       {/* Сообщения о нарушениях через переписку теряются: нет номера, нет

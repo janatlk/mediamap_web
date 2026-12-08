@@ -30,6 +30,7 @@ const LINKS = [
   { href: "/admin/videos", label: "Видео" },
   { href: "/admin/quiz", label: "Проверь себя" },
   { href: "/admin/fund", label: "Медиа Консалт" },
+  { href: "/admin/feedback", label: "Обратная связь" },
   { href: "/admin/detectors", label: "Сервисы проверки" },
   { href: "/admin/texts", label: "Тексты сайта" },
 ];

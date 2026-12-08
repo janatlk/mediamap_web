@@ -191,6 +191,19 @@ function Report({ row }: { row: ReportRow }) {
 
         <Reasoning row={row} />
 
+        {/* Рекомендация по терминологии — открыто, не в «Разборе ИИ»: её
+            видит заявитель, а после публикации и все, и проверяющий должен
+            знать, что она будет на странице. Текст — полный, проекта. */}
+        {row.terminology ? (
+          <div className="warn">
+            <p>
+              <b>Рекомендация по терминологии</b>{" "}
+              <span className="note">— её видит заявитель, а после подтверждения все на странице случая</span>
+            </p>
+            <p>{dict.assessment.terminologyText}</p>
+          </div>
+        ) : null}
+
         <p className="note">
           {row.link ? (
             <a href={row.link} target="_blank" rel="noopener noreferrer nofollow">

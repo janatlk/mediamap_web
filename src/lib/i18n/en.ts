@@ -515,8 +515,9 @@ const en = {
       "do the checking.",
 
     telegramTitle: "Telegram",
-    telegramBody: "The quickest way. Message us or join the group.",
-    telegramAction: "Open Telegram",
+    telegramBody: "Our bot @mediamapkg_bot checks a message for hate speech, fakes or fraud, takes a violation report, and with “Write to us” passes your question to the team. We reply there.",
+    telegramAction: "Open",
+    telegramQrAlt: "QR code: open the MediaMap bot in Telegram",
 
     emailTitle: "Email",
     emailBody: "For official enquiries and proposals to work together.",

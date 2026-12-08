@@ -88,8 +88,8 @@ export default function Header({ dict, lang, account }: Props) {
     { href: `/${lang}/glossary`, label: dict.nav.glossary },
     // «Проверь себя» временно скрыт, см. app/(site)/[lang]/quiz/layout.tsx.
     { href: `/${lang}/about`, label: dict.nav.about },
-    // Фонд, который ведёт проект, — рядом с «О проекте» (ноябрь 2026).
-    { href: `/${lang}/media-consult`, label: dict.nav.mediaConsult },
+    // «Медиа Консалт» снят с сайта для посетителей (декабрь 2026): страница
+    // открыта только редакторам, правится в панели.
     { href: `/${lang}/contacts`, label: dict.nav.contacts },
   ];
 

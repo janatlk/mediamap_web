@@ -33,6 +33,8 @@ async function load(params: Promise<Params>) {
 
   const user = await currentUser();
   const editor = Boolean(user && canEditContent(user.role));
+  // Раздел фонда снят для посетителей (декабрь 2026) — только редакторам.
+  if (!editor) return null;
   const project = await loadFundProject(id, lang, { draft: editor });
   return project ? { lang, slug, project } : null;
 }
