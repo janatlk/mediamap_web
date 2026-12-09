@@ -12,6 +12,7 @@ import { signIn, type LoginState } from "@/server/auth-actions";
 const MESSAGES: Record<string, string> = {
   empty: "Заполните оба поля",
   wrong: "Не подошло. Проверьте адрес и пароль",
+  wait: "Слишком много попыток. Подождите и попробуйте снова",
 };
 
 function Submit() {
@@ -49,7 +50,14 @@ export default function LoginForm() {
       </p>
 
       {/* Не уточняем, что именно не сошлось — см. заметку выше. */}
-      {state.error ? <p className="warn">{MESSAGES[state.error] ?? MESSAGES.wrong}</p> : null}
+      {state.error ? (
+        <p className="warn">
+          {MESSAGES[state.error] ?? MESSAGES.wrong}
+          {state.error === "wait" && state.seconds
+            ? ` (${state.seconds < 60 ? `${state.seconds} с` : `${Math.ceil(state.seconds / 60)} мин`})`
+            : null}
+        </p>
+      ) : null}
 
       <p>
         <Submit />

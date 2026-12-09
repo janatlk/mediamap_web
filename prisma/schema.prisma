@@ -41,6 +41,14 @@ model User {
   /// рассылка, и выключается оно одной галкой в профиле.
   notifyByEmail Boolean @default(true)
 
+  /// Второй фактор для сотрудников: секрет приложения-кодогенератора,
+  /// зашифрованный SECRETS_KEY (src/lib/secret-box.ts). Пока totpEnabledAt
+  /// пусто, секрет только выдан и ждёт подтверждения первым кодом.
+  totpSecret    String?
+  totpEnabledAt DateTime?
+  /// Номер последнего принятого 30-секундного шага: один код дважды не пройдёт.
+  totpLastStep  Int?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -82,6 +90,9 @@ model Session {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   expiresAt DateTime
   createdAt DateTime @default(now())
+  /// Когда в этой сессии ввели код с телефона. Пусто — сотрудник в ней
+  /// пока не сотрудник: сайт считает его обычным пользователем.
+  mfaAt     DateTime?
 
   @@index([userId])
   @@map("sessions")

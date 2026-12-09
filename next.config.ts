@@ -14,6 +14,8 @@ import { LIMITS } from "./src/lib/attachment-rules";
   на отдельный адрес и писать её потоком мимо действия.
 */
 const nextConfig: NextConfig = {
+  // Не рассказываем в каждом ответе, на чём сделан сайт.
+  poweredByHeader: false,
   experimental: {
     serverActions: {
       bodySizeLimit: `${Math.round(LIMITS.TOTAL_BYTES / (1024 * 1024))}mb`,

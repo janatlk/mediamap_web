@@ -112,7 +112,33 @@ export const ASSISTANT_LIMITS: Limits = {
   forgiveMs: 15 * 60 * 1000,
 };
 
+/*
+  Вход в панель. Здесь считаем не вежливость, а перебор пароля: пять
+  попыток за четверть часа — больше, чем нужно человеку, который ошибся
+  раскладкой, и смехотворно мало для подбора. Пауза растёт до часа.
+
+  Счёт двойной: по адресу и по учётной записи. Только по адресу — и
+  перебор с тысячи адресов идёт без помех. Только по записи — и любой
+  может запереть модератора, вводя его почту. Поэтому пауза по записи
+  короче и потолок у неё пятнадцать минут.
+*/
+export const LOGIN_LIMITS: Limits = {
+  burst: 5,
+  windowMs: 15 * 60 * 1000,
+  pausesMs: [60 * 1000, 5 * 60 * 1000, 15 * 60 * 1000, 60 * 60 * 1000],
+  forgiveMs: 60 * 60 * 1000,
+};
+
+export const ACCOUNT_LOGIN_LIMITS: Limits = {
+  burst: 10,
+  windowMs: 15 * 60 * 1000,
+  pausesMs: [60 * 1000, 5 * 60 * 1000, 15 * 60 * 1000],
+  forgiveMs: 60 * 60 * 1000,
+};
+
 const hits = new Map<string, Record>();
+const logins = new Map<string, Record>();
+const accountLogins = new Map<string, Record>();
 const checks = new Map<string, Record>();
 const questions = new Map<string, Record>();
 
@@ -164,6 +190,24 @@ export async function takeCheckSlot(): Promise<Decision> {
 /** Можно ли задать ассистенту ещё один вопрос. Свой счёт, как у проверки. */
 export async function takeAssistantSlot(): Promise<Decision> {
   return take(questions, ASSISTANT_LIMITS);
+}
+
+/**
+ * Можно ли ещё раз попробовать войти в панель — с этого адреса и в эту
+ * учётную запись. Обе проверки считают попытку сразу.
+ */
+export async function takeLoginSlot(email: string): Promise<Decision> {
+  const byAddress = await take(logins, LOGIN_LIMITS);
+  if (!byAddress.ok) return byAddress;
+  const key = createHash("sha256").update(SALT).update(`login:${email}`).digest("hex");
+  const { decision, next } = decide(accountLogins.get(key) ?? fresh(), Date.now(), ACCOUNT_LOGIN_LIMITS);
+  accountLogins.set(key, next);
+  return decision;
+}
+
+/** Удачный вход — счёт по этой записи начинается заново. */
+export function clearAccountLogins(email: string): void {
+  accountLogins.delete(createHash("sha256").update(SALT).update(`login:${email}`).digest("hex"));
 }
 
 async function take(store: Map<string, Record>, limits: Limits): Promise<Decision> {
@@ -227,12 +271,13 @@ export function decide(
 */
 const sweeper = setInterval(() => {
   const now = Date.now();
-  for (const store of [hits, checks, questions]) sweep(store, now);
+  for (const store of [hits, checks, questions, logins, accountLogins]) sweep(store, now);
 }, MEMORY_MS);
 
 function sweep(store: Map<string, Record>, now: number): void {
   for (const [key, record] of store) {
-    const times = record.times.filter((time) => now - time < BURST_WINDOW_MS);
+    // Окно у входа длиннее, чем у подачи: чистим по самому длинному.
+    const times = record.times.filter((time) => now - time < LOGIN_LIMITS.windowMs);
     const stale = now - Math.max(record.lastPauseAt, ...record.times, 0) > MEMORY_MS;
     if (times.length === 0 && now > record.blockedUntil && stale) store.delete(key);
     else store.set(key, { ...record, times });

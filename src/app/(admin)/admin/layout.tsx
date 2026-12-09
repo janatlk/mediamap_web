@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { currentUser } from "@/lib/auth";
+import { isStaff } from "@/lib/enums";
 import { signOut } from "@/server/auth-actions";
 import { countPending } from "@/server/reports-data";
 import Nav from "./nav";
@@ -57,7 +58,7 @@ export default async function AdminLayout({
   return (
     <html lang="ru" suppressHydrationWarning>
       <body suppressHydrationWarning>
-        {user ? (
+        {user && isStaff(user.role) ? (
           <div className="topbar">
             {/*
               Разделы и учётная запись — две разные вещи, и раньше они шли

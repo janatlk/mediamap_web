@@ -12,6 +12,8 @@ export default async function LoginPage() {
 
   // Только сотруднику тут делать нечего — его ждёт панель.
   if (user && isStaff(user.role)) redirect("/admin");
+  // Сотрудник, который ещё не ввёл код с телефона, — на шаг с кодом.
+  if (user?.staffPending) redirect("/admin/2fa");
 
   return (
     <div className="panel">

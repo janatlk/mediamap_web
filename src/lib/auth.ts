@@ -2,7 +2,7 @@ import { cookies } from "next/headers";
 import bcrypt from "bcryptjs";
 
 import { db } from "./db";
-import type { Role } from "./enums";
+import { isStaff, ROLE, type Role } from "./enums";
 
 // Вход и сессии.
 //
@@ -37,6 +37,14 @@ export type SessionUser = {
   role: Role;
   /** Писать ли ему о решении по его заявкам. */
   notifyByEmail: boolean;
+  /**
+   * Сотрудник, который ещё не ввёл в этой сессии код с телефона.
+   * Его роль до этого — REPORTER: везде, где проверяют права, он обычный
+   * пользователь, и никакая забытая проверка не откроет ему заявки.
+   */
+  staffPending?: boolean;
+  /** Подключено ли у сотрудника приложение с кодами. */
+  totpEnabled?: boolean;
 };
 
 export const hashPassword = (plain: string) => bcrypt.hash(plain, ROUNDS);
@@ -114,11 +122,27 @@ export async function currentUser(): Promise<SessionUser | null> {
     });
   }
 
-  return {
+  const role = session.user.role as Role;
+  const base = {
     id: session.user.id,
     email: session.user.email,
     name: session.user.name,
-    role: session.user.role as Role,
     notifyByEmail: session.user.notifyByEmail,
+    totpEnabled: session.user.totpEnabledAt !== null,
   };
+
+  // Пароль сотрудника — ещё не вход в панель. Пока в этой сессии не введён
+  // код с телефона, права у неё как у заявителя. Касается любого входа,
+  // в том числе через Google: там пароля панели не спрашивают вовсе.
+  if (isStaff(role) && !session.mfaAt) {
+    return { ...base, role: ROLE.REPORTER as Role, staffPending: true };
+  }
+
+  return { ...base, role };
+}
+
+/** Отмечает, что в текущей сессии ввели код с телефона. */
+export async function markSessionVerified(): Promise<void> {
+  const id = await currentSessionId();
+  if (id) await db.session.update({ where: { id }, data: { mfaAt: new Date() } });
 }

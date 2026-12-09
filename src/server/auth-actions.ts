@@ -5,10 +5,11 @@ import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { endSession, startSession, verifyPassword } from "@/lib/auth";
 import { isStaff } from "@/lib/enums";
+import { clearAccountLogins, takeLoginSlot } from "./rate-limit";
 
 // Вход и выход сотрудников.
 
-export type LoginState = { error?: string };
+export type LoginState = { error?: string; seconds?: number };
 
 export async function signIn(
   _previous: LoginState,
@@ -18,6 +19,10 @@ export async function signIn(
   const password = String(form.get("password") ?? "");
 
   if (!email || !password) return { error: "empty" };
+
+  // Перебор пароля: после пяти попыток подряд форма замолкает на время.
+  const slot = await takeLoginSlot(email);
+  if (!slot.ok) return { error: "wait", seconds: slot.seconds };
 
   const user = await db.user.findUnique({ where: { email } });
 
@@ -35,6 +40,7 @@ export async function signIn(
   // В панель по этой форме проходят только сотрудники.
   if (!isStaff(user.role)) return { error: "wrong" };
 
+  clearAccountLogins(email);
   await startSession(user.id);
   redirect("/admin");
 }

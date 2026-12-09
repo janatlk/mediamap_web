@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { CHECK_LIMITS, decide, fresh, SUBMIT_LIMITS, type Record } from "@/server/rate-limit";
+import { CHECK_LIMITS, decide, fresh, SUBMIT_LIMITS, type Record, LOGIN_LIMITS } from "@/server/rate-limit";
 
 const MINUTE = 60_000;
 
@@ -65,5 +65,26 @@ describe("decide", () => {
     const times = Array.from({ length: 10 }, (_, index) => index);
     expect(run(times, fresh(), CHECK_LIMITS).decisions.every((item) => item.ok)).toBe(true);
     expect(run([...times, 10], fresh(), CHECK_LIMITS).decisions[10].ok).toBe(false);
+  });
+});
+
+describe("вход в панель", () => {
+  it("пять попыток проходят, шестая ждёт минуту, дальше дольше", () => {
+    let record = fresh();
+    const t0 = 1_000_000;
+    for (let i = 0; i < 5; i++) {
+      const step = decide(record, t0 + i * 1000, LOGIN_LIMITS);
+      expect(step.decision.ok).toBe(true);
+      record = step.next;
+    }
+    const sixth = decide(record, t0 + 6000, LOGIN_LIMITS);
+    expect(sixth.decision).toEqual({ ok: false, seconds: 60 });
+    record = sixth.next;
+    // После паузы снова пять попыток — и пауза уже пять минут.
+    let t = t0 + 6000 + 61_000;
+    for (let i = 0; i < 5; i++) {
+      record = decide(record, t + i * 1000, LOGIN_LIMITS).next;
+    }
+    expect(decide(record, t + 6000, LOGIN_LIMITS).decision).toEqual({ ok: false, seconds: 300 });
   });
 });

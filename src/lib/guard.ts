@@ -17,6 +17,8 @@ import { canEditContent, isStaff } from "./enums";
 export async function requireStaff(): Promise<SessionUser> {
   const user = await currentUser();
   if (!user) redirect("/admin/login");
+  // Пароль верный, но кода с телефона в этой сессии ещё не было.
+  if (user.staffPending) redirect("/admin/2fa");
   if (!isStaff(user.role)) redirect("/admin/login");
   return user;
 }
