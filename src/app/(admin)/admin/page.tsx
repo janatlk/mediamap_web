@@ -185,6 +185,19 @@ function Report({ row }: { row: ReportRow }) {
             какие куски она зацепилась, без чтения разбора целиком. */}
         <Marked text={row.story ?? ""} markers={row.markers} />
 
+        {/* Ссылка и файлы заявителя — сразу под его словами: это часть
+            заявления, а не приложение к разбору ИИ. */}
+        <p className="note">
+          {row.link ? (
+            <a href={row.link} target="_blank" rel="noopener noreferrer nofollow">
+              {row.source ?? row.link}
+            </a>
+          ) : (
+            "ссылки нет"
+          )}
+          {row.city ? ` · ${row.city}` : ""}
+        </p>
+
         {/* Приложенное — то, ради чего проверку вообще можно провести:
             публикацию к этому времени часто уже удалили. Здесь же решается,
             показывать ли файл на опубликованной странице случая. */}
@@ -205,16 +218,6 @@ function Report({ row }: { row: ReportRow }) {
           </div>
         ) : null}
 
-        <p className="note">
-          {row.link ? (
-            <a href={row.link} target="_blank" rel="noopener noreferrer nofollow">
-              {row.source ?? row.link}
-            </a>
-          ) : (
-            "ссылки нет"
-          )}
-          {row.city ? ` · ${row.city}` : ""}
-        </p>
       </div>
 
       {/*
@@ -302,7 +305,9 @@ function Reasoning({ row }: { row: ReportRow }) {
   }
 
   return (
-    <details>
+    // Открыт сразу: разбор — первое, что нужно проверяющему, и раньше его
+    // приходилось разворачивать на каждой карточке. Свернуть можно.
+    <details open>
       <summary>Разбор ИИ</summary>
 
       {/* Что модель списала со снимка. Идёт первым: когда картинка есть,
@@ -489,57 +494,36 @@ function Decide({ row }: { row: ReportRow }) {
             size={4}
             // == null ловит и null, и undefined: у старых записей поля
             // может не быть вовсе, и тогда в атрибут уезжал NaN.
+            // Стоит число ИИ — его и правят. Не тронули — правкой не считается.
             defaultValue={
-              row.reviewConfidence == null
-                ? ""
-                : Math.round(row.reviewConfidence * 100)
+              row.reviewConfidence != null
+                ? Math.round(row.reviewConfidence * 100)
+                : row.aiConfidence != null
+                  ? Math.round(row.aiConfidence * 100)
+                  : ""
             }
             placeholder="0–100"
           />
-          %{" "}
+          %
           {/* Подсказка словами рядом: в числовом поле длинный серый текст не
               помещается. Число ИИ сказано здесь же — раньше оно стояло
               серым в самом поле. */}
-          <span className="note">
-            {row.aiConfidence == null
-              ? "Пусто — останется без оценки."
-              : `У ИИ — ${Math.round(row.aiConfidence * 100)}%. Пусто — так и останется.`}{" "}
-            Уверенность видят заявитель и посетители сайта.
-          </span>
+
         </p>
 
         <p>
-          <label htmlFor={`summary-${row.id}`}>Пояснение для заявителя</label>
+          <label htmlFor={`note-${row.id}`}>Экспертное пояснение</label>
           <br />
-          {/* Текст модели можно переписать целиком: его читает заявитель, а
-              модель формулирует то коряво, то мимо сути. Пусто — остаётся
-              её вариант. */}
-          <textarea
-            id={`summary-${row.id}`}
-            name="summary"
-            rows={3}
-            cols={70}
-            defaultValue={row.reviewSummary ?? ""}
-            // Раньше серым стоял сам текст ИИ, и казалось, что поле
-            // заполнено. Теперь — подсказка; текст ИИ читается в «Разборе ИИ»
-            // выше, и он же останется, если поле не заполнить.
-            placeholder="Почему такое решение, 2–3 предложения. Видит заявитель, а после подтверждения — все на странице случая. Пусто — останется текст ИИ из «Разбора ИИ» выше"
-          />
-        </p>
-
-        <p>
-          <label htmlFor={`note-${row.id}`}>Заметка к решению</label>
-          <br />
-          {/* Такое же многострочное поле, как «Пояснение» выше (просьба
-              проекта, декабрь 2026): в однострочном длинная заметка уезжала
-              вбок за край. */}
+          {/* Одно поле вместо двух («пояснение» и «заметка»): по сути это
+              одно и то же — слово эксперта о случае. Видят заявитель и, после
+              подтверждения, все на странице случая. В поле сразу стоит то,
+              что было написано раньше в обоих. */}
           <textarea
             id={`note-${row.id}`}
             name="note"
-            rows={3}
+            rows={4}
             cols={70}
-            defaultValue={row.moderatorComment ?? ""}
-            placeholder="Совет: куда обратиться, как защититься. Видит заявитель, а после подтверждения — все на странице случая. Необязательно"
+            defaultValue={[...new Set([row.reviewSummary, row.moderatorComment].filter(Boolean))].join("\n\n")}
           />
         </p>
 

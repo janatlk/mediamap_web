@@ -81,12 +81,24 @@ async function decide(form: FormData, decision: Decision) {
   // и письмо на каждое нажатие было бы наказанием за аккуратность.
   const before = await db.report.findUnique({
     where: { id },
-    select: { status: true, moderatorComment: true },
+    select: { status: true, moderatorComment: true, aiConfidence: true },
   });
 
   const note = String(form.get("note") ?? "");
   const headline = String(form.get("headline") ?? "");
+  // Пояснение и заметка теперь одно поле, «Экспертное пояснение». Оно
+  // пишется в заметку, а прежнее пояснение растворено в нём же.
+  const merged = !form.has("summary");
   const summary = String(form.get("summary") ?? "").trim();
+  // В поле уверенности стоит число ИИ. Оставили как есть — правки нет.
+  let confidence = readConfidence(form.get("confidence"));
+  if (
+    confidence !== null &&
+    before?.aiConfidence != null &&
+    Math.round(confidence * 100) === Math.round(before.aiConfidence * 100)
+  ) {
+    confidence = null;
+  }
   const verdict = readVerdict(form.get("verdict"));
   const violationTypeId = await siteType(verdict, id);
 
@@ -105,8 +117,8 @@ async function decide(form: FormData, decision: Decision) {
       // Без области случай не встаёт на карту. Поле в форме показывает
       // текущее значение, так что пустое значит «области нет».
       ...(form.has("region") ? { regionCode: readRegion(form.get("region")) } : {}),
-      reviewConfidence: readConfidence(form.get("confidence")),
-      reviewSummary: summary || null,
+      reviewConfidence: confidence,
+      reviewSummary: merged ? null : summary || null,
 
       reviewedById: user.id,
       reviewedAt: new Date(),
