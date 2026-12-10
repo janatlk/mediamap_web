@@ -31,7 +31,7 @@ const VERDICT_NAMES: Record<string, string> = {
   "hate-speech": "язык вражды",
   disinformation: "дезинформация",
   "digital-fraud": "цифровое мошенничество",
-  unclear: "вид не определён",
+  unclear: "не является нарушением",
 };
 
 const FACT_NAMES: Record<string, string> = {

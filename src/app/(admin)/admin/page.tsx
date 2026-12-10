@@ -252,7 +252,7 @@ function Assessment({ row }: { row: ReportRow }) {
 
   const percent = Math.round(finalConfidence * 100);
   const agrees = finalVerdict === row.typeSlug;
-  const verdict = finalVerdict === "unclear" ? "вид не определён" : typeName(finalVerdict);
+  const verdict = finalVerdict === "unclear" ? "не является нарушением" : typeName(finalVerdict);
 
   return (
     <span className="note">
@@ -422,7 +422,7 @@ function Decide({ row }: { row: ReportRow }) {
     row.aiVerdict === null
       ? "оценки нет"
       : row.aiVerdict === "unclear"
-        ? "вид не определён"
+        ? "не является нарушением"
         : typeName(row.aiVerdict);
 
   return (
@@ -476,7 +476,7 @@ function Decide({ row }: { row: ReportRow }) {
                 Без него правка вердикта стала бы обязательной на каждом
                 сообщении, включая те, где с моделью и так согласны. */}
             <option value="">оставить: {aiName}</option>
-            <option value="unclear">вид не определён</option>
+            <option value="unclear">не является нарушением</option>
             {VIOLATION_SLUGS.map((slug) => (
               <option key={slug} value={slug}>
                 {typeName(slug)}
