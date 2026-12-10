@@ -10,6 +10,7 @@ import { applyBoxes, parseBoxes, redactAttachment } from "./redact";
 import { notifyReporter, whatChanged } from "./report-notifications";
 import { warmReport } from "./text-translation";
 import { VIOLATION_SLUGS } from "@/lib/i18n";
+import { KG_REGIONS } from "@/lib/regions";
 
 // Решение по сообщению. Единственное место, где статус меняется.
 
@@ -45,6 +46,29 @@ function readConfidence(raw: FormDataEntryValue | null): number | null {
   return Math.min(100, Math.max(0, percent)) / 100;
 }
 
+/** Область из формы. Пусто или чужое значение — области нет. */
+function readRegion(raw: FormDataEntryValue | null): string | null {
+  const value = String(raw ?? "").trim();
+  return KG_REGIONS.some((region) => region.code === value) ? value : null;
+}
+
+/**
+ * Вид нарушения, под которым случай стоит на сайте.
+ *
+ * Раньше это был вид, который выбрал заявитель, и решение проверяющего его
+ * не меняло: в панели стояло «оставить: язык вражды», а на сайте случай
+ * висел «дезинформацией», как отметил человек при подаче. Теперь сайт
+ * показывает то, что подтвердил проверяющий: его вердикт, а если он не
+ * менял — вердикт модели. «Не определён» вид не меняет.
+ */
+async function siteType(verdict: string | null, id: number): Promise<number | undefined> {
+  const row = verdict ? null : await db.report.findUnique({ where: { id }, select: { aiVerdict: true } });
+  const slug = verdict ?? row?.aiVerdict ?? null;
+  if (!slug || !(VIOLATION_SLUGS as readonly string[]).includes(slug)) return undefined;
+  const type = await db.violationType.findUnique({ where: { slug }, select: { id: true } });
+  return type?.id;
+}
+
 async function decide(form: FormData, decision: Decision) {
   // Проверка доступа здесь, а не только на странице: действие вызывается
   // по сети и своей страницей не защищено.
@@ -63,6 +87,8 @@ async function decide(form: FormData, decision: Decision) {
   const note = String(form.get("note") ?? "");
   const headline = String(form.get("headline") ?? "");
   const summary = String(form.get("summary") ?? "").trim();
+  const verdict = readVerdict(form.get("verdict"));
+  const violationTypeId = await siteType(verdict, id);
 
   await db.report.update({
     where: { id },
@@ -74,7 +100,11 @@ async function decide(form: FormData, decision: Decision) {
       moderatorComment: note.trim() || null,
 
       // Правки поверх модели. Оценку модели не трогаем — см. схему.
-      reviewVerdict: readVerdict(form.get("verdict")),
+      reviewVerdict: verdict,
+      ...(violationTypeId ? { violationTypeId } : {}),
+      // Без области случай не встаёт на карту. Поле в форме показывает
+      // текущее значение, так что пустое значит «области нет».
+      ...(form.has("region") ? { regionCode: readRegion(form.get("region")) } : {}),
       reviewConfidence: readConfidence(form.get("confidence")),
       reviewSummary: summary || null,
 

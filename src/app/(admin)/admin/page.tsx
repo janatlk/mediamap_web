@@ -6,6 +6,7 @@ import { REPORT_CHANNEL, REPORT_STATUS } from "@/lib/enums";
 import { formatDate } from "@/lib/format";
 import { requireStaff } from "@/lib/guard";
 import { STAFF_LANG, VIOLATION_SLUGS, getDictionary, violationText } from "@/lib/i18n";
+import { KG_REGIONS } from "@/lib/regions";
 import { approveReport, rejectReport, reopenReport } from "@/server/moderation-actions";
 import { loadReports, type Filter, type ReportRow } from "@/server/reports-data";
 
@@ -438,6 +439,25 @@ function Decide({ row }: { row: ReportRow }) {
             // Серым — не пример, а подсказка: что писать и кто это увидит.
             placeholder="Что произошло, одной строкой. Видна всем на сайте"
           />
+        </p>
+
+        <p>
+          <label htmlFor={`region-${row.id}`}>Область</label>{" "}
+          <select
+            id={`region-${row.id}`}
+            name="region"
+            defaultValue={row.regionCode ?? ""}
+          >
+            <option value="">не указана</option>
+            {KG_REGIONS.map((region) => (
+              <option key={region.code} value={region.code}>
+                {region.name.ru}
+              </option>
+            ))}
+          </select>{" "}
+          <span className="note">
+            Без области подтверждённый случай есть в списке на сайте, но не на карте.
+          </span>
         </p>
 
         <p>

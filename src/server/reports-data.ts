@@ -1,3 +1,5 @@
+import { after } from "next/server";
+
 import { db } from "@/lib/db";
 import { markersOf } from "@/lib/highlight";
 import { REPORT_STATUS, type ReportStatus } from "@/lib/enums";
@@ -32,6 +34,8 @@ export type ReportRow = {
   link: string | null;
   source: string | null;
   city: string | null;
+  /** Область — по ней случай без координат ставится на карту. */
+  regionCode: string | null;
   createdAt: Date;
   /** Когда произошло само нарушение. Пусто у сообщений до появления поля. */
   happenedAt: Date | null;
@@ -197,6 +201,9 @@ export async function loadReports(filter: Filter): Promise<Page> {
   берём только готовые: двадцать пять карточек ждать модель не будут, а
   переводы готовятся сразу после разбора. Не успел — видно оригинал.
 */
+/** Идёт ли уже фоновый перевод: модель одна, второй заход только мешает. */
+let warming = false;
+
 async function inRussian(rows: ReportRow[]): Promise<void> {
   const texts = rows.flatMap((row) => [
     row.headline,
@@ -204,6 +211,21 @@ async function inRussian(rows: ReportRow[]): Promise<void> {
     ...Object.values(row.checks).map((check) => check?.explanation),
   ]);
   const translated = await translateTexts(texts, "ru", { live: false });
+
+  // Чего нет в готовых — переводим в фоне, к следующему открытию будет.
+  // Старые сообщения прогревались только после решения, и в очереди
+  // заголовки и разбор так и стояли по-английски.
+  const missing = texts.filter((text, index) => text && translated[index] === text.trim());
+  if (missing.length > 0 && !warming) {
+    warming = true;
+    after(async () => {
+      try {
+        await translateTexts(missing, "ru", { live: true, waitMs: 5 * 60_000 });
+      } finally {
+        warming = false;
+      }
+    });
+  }
 
   let at = 0;
   for (const row of rows) {
@@ -265,6 +287,7 @@ function toRow(row: {
   authorComment: string | null;
   mediaLink: string | null;
   city: string | null;
+  regionCode: string | null;
   createdAt: Date;
   happenedAt: Date | null;
   reviewedAt: Date | null;
@@ -314,6 +337,7 @@ function toRow(row: {
     link: row.mediaLink,
     source: hostFromUrl(row.mediaLink),
     city: row.city,
+    regionCode: row.regionCode,
     createdAt: row.createdAt,
     happenedAt: row.happenedAt,
     reviewedAt: row.reviewedAt,

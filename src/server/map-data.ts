@@ -43,7 +43,10 @@ const snippet = (text: string | null): string | null => {
 export async function loadMapCases(lang: Lang): Promise<MapData> {
   const rows = await db.report.findMany({
     where: { status: REPORT_STATUS.APPROVED },
-    orderBy: { createdAt: "desc" },
+    // Сначала свежеопубликованные: случай, поданный в сентябре и
+    // подтверждённый сегодня, иначе уезжал на третью страницу, и казалось,
+    // что подтверждённое на сайт не вышло.
+    orderBy: [{ reviewedAt: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }],
     include: {
       violationType: { select: { slug: true } },
       attachments: {

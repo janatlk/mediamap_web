@@ -144,6 +144,27 @@ async function readableImage(
   return { base64: bytes.toString("base64"), mime: image.type };
 }
 
+/**
+ * Ответ модели, который увидит заявитель.
+ *
+ * Когда нарушения не нашлось, общий ответ модели — её пояснение по языку
+ * вражды. Человек спрашивал «это скам?» или «почему в новостях разный
+ * возраст?», а читал «враждебности к группе нет». Поэтому в таком случае
+ * берём пояснение по тому виду, о котором спрашивал сам заявитель.
+ */
+function answerFor(
+  assessment: Awaited<ReturnType<typeof assess>>["assessment"],
+  chosen: string,
+): string {
+  const details = assessment.details;
+  if (!details) return "";
+  if (assessment.verdict === "unclear") {
+    const asked = details.checks?.[chosen as ViolationSlug]?.explanation?.trim();
+    if (asked) return asked;
+  }
+  return details.explanation;
+}
+
 export type Accepted = { ok: true; id: number; publicId: string; receiptToken: string };
 
 export type Rejected =
@@ -209,7 +230,7 @@ export async function acceptReport({
     aiVerdict: assessment.verdict,
     aiConfidence: assessment.confidence,
     // У модели обоснование словами, у словаря — перечень примет.
-    aiSummary: assessment.details?.explanation || assessment.reasons.join(","),
+    aiSummary: answerFor(assessment, data.typeSlug) || assessment.reasons.join(","),
     aiSource: assessment.source,
     aiCheckedAt: new Date(),
     // Ответ по каждому виду отдельно — из него собирается вывод для

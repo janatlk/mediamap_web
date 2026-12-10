@@ -121,7 +121,10 @@ export async function loadCasePage(
 
   const rows = await db.report.findMany({
     where,
-    orderBy: { createdAt: "desc" },
+    // Сначала свежеопубликованные: случай, поданный в сентябре и
+    // подтверждённый сегодня, иначе уезжал на третью страницу, и казалось,
+    // что подтверждённое на сайт не вышло.
+    orderBy: [{ reviewedAt: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }],
     skip: (page - 1) * PER_PAGE,
     take: PER_PAGE,
     include: { violationType: true },

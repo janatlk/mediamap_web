@@ -86,7 +86,10 @@ function activeReviewDays(): number {
 async function loadCases(limit: number): Promise<CaseRow[]> {
   const rows = await db.report.findMany({
     where: CONFIRMED,
-    orderBy: { createdAt: "desc" },
+    // Сначала свежеопубликованные: случай, поданный в сентябре и
+    // подтверждённый сегодня, иначе уезжал на третью страницу, и казалось,
+    // что подтверждённое на сайт не вышло.
+    orderBy: [{ reviewedAt: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }],
     take: limit,
     include: { violationType: true },
   });
