@@ -242,21 +242,26 @@ function payloadFor(
   input: AssessInput,
   basis: Basis,
 ): Parameters<typeof classify>[0] {
+  // Слова заявителя идут отдельным полем: из них сервис пишет ответ на его
+  // вопрос, а в материал для вердикта они не попадают (см. выше).
+  const asked = { question: input.story, chosen_type: input.chosenType };
+
   if (basis === "image" && input.image) {
     return {
       content_type: "image",
       image_base64: input.image.base64,
       image_mime: input.image.mime,
+      ...asked,
     };
   }
 
   if (basis === "link" && input.link) {
-    return { content_type: "url", url: input.link };
+    return { content_type: "url", url: input.link, ...asked };
   }
 
   // Ссылку в контекст не кладём: там ждут текст поста, а голый адрес модель
   // читает как содержимое — и рассуждает о наборе символов в нём.
-  return { content_type: "text", text: input.story };
+  return { content_type: "text", text: input.story, ...asked };
 }
 
 /**

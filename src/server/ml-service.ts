@@ -60,6 +60,11 @@ export type MlVerdict = {
   headline: string | null;
   /** Человеческое обоснование от модели. */
   explanation: string;
+  /**
+   * Ответ эксперта заявителю — по-русски и на его вопрос. Пусто, если
+   * сервис его не написал; тогда показываем пояснение головы.
+   */
+  answer: string | null;
   /** Утверждение, которое должен проверить человек. */
   claim: string | null;
   requiresFactCheck: boolean;
@@ -111,6 +116,10 @@ type ClassifyPayload = {
   image_mime?: string;
   context?: string;
   source?: "moderator" | "user" | "auto";
+  /** Слова заявителя — по ним пишется только ответ, не вердикт. */
+  question?: string;
+  /** Вид, который выбрал заявитель. */
+  chosen_type?: string;
 };
 
 /** Ответ сервиса. Поля перечислены не все — только те, что нам нужны. */
@@ -121,6 +130,7 @@ type ClassifyResponse = {
   act: string | null;
   headline: string | null;
   explanation: string;
+  answer?: string | null;
   claim: string | null;
   requires_fact_check: boolean;
   fact_verdict: string | null;
@@ -289,6 +299,7 @@ function toVerdict(body: ClassifyResponse): MlVerdict {
     // Цитаты из поста (markers, claim, extractedText) оставляем как есть.
     headline: fixCountryName(body.headline ?? null),
     explanation: fixCountryName(body.explanation ?? ""),
+    answer: body.answer ? fixCountryName(body.answer) : null,
     claim: body.claim,
     requiresFactCheck: Boolean(body.requires_fact_check),
     factVerdict: body.fact_verdict,

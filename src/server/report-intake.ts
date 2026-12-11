@@ -152,17 +152,43 @@ async function readableImage(
  * возраст?», а читал «враждебности к группе нет». Поэтому в таком случае
  * берём пояснение по тому виду, о котором спрашивал сам заявитель.
  */
-function answerFor(
+export function answerFor(
   assessment: Awaited<ReturnType<typeof assess>>["assessment"],
   chosen: string,
 ): string {
   const details = assessment.details;
   if (!details) return "";
+  // Ответ эксперта на вопрос заявителя, по-русски, — главный.
+  if (details.answer) return details.answer;
   if (assessment.verdict === "unclear") {
     const asked = details.checks?.[chosen as ViolationSlug]?.explanation?.trim();
     if (asked) return asked;
   }
   return details.explanation;
+}
+
+/**
+ * Ответы по видам — с ответом эксперта на месте вида, который выбрал
+ * заявитель. Карточка заявителя и страница случая показывают именно ответ
+ * по выбранному виду, и туда должен попасть ответ на его вопрос, а не
+ * английское пояснение головы.
+ */
+export function checksWithAnswer(
+  assessment: Awaited<ReturnType<typeof assess>>["assessment"],
+  chosen: string,
+): string | null {
+  const details = assessment.details;
+  if (!details?.checks) return null;
+  const checks = { ...details.checks } as Record<string, { found: boolean; confidence: number; explanation: string }>;
+  if (details.answer) {
+    const own = checks[chosen];
+    checks[chosen] = {
+      found: own?.found ?? assessment.verdict === chosen,
+      confidence: own?.confidence ?? (assessment.verdict === chosen ? assessment.confidence : 0),
+      explanation: details.answer,
+    };
+  }
+  return JSON.stringify(checks);
 }
 
 export type Accepted = { ok: true; id: number; publicId: string; receiptToken: string };
@@ -235,9 +261,7 @@ export async function acceptReport({
     aiCheckedAt: new Date(),
     // Ответ по каждому виду отдельно — из него собирается вывод для
     // заявителя. У разбора по словам такого нет, там остаётся пусто.
-    aiTypeChecks: assessment.details?.checks
-      ? JSON.stringify(assessment.details.checks)
-      : null,
+    aiTypeChecks: checksWithAnswer(assessment, data.typeSlug),
     // Что модель списала с картинки. Без этого вердикт по снимку нечем
     // проверить: проверяющий видит вывод и не видит, из чего он сделан.
     aiExtractedText: assessment.details?.extractedText || null,
