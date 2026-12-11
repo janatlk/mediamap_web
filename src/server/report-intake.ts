@@ -309,7 +309,17 @@ export async function acceptReport({
     проверяющему, незачем. К моменту, когда заявку откроют в панели,
     находка уже на месте.
   */
-  after(() => scanAttachments(report.id));
+  // Нашёлся QR-код — перепроверяем с расшифровкой: без неё модель
+  // отвечала «по тексту не понять, куда ведёт код».
+  after(async () => {
+    const found = await scanAttachments(report.id);
+    if (found.length) {
+      const { recheckReport } = await import("./recheck");
+      await recheckReport(report.id).catch((error) =>
+        console.error("перепроверка с QR не вышла", error),
+      );
+    }
+  });
   // Личные данные на снимках — размыть сразу, в фоне: проверяющий открывает
   // сообщение уже с готовым черновиком размытия (src/server/redact.ts).
   after(() => redactReport(report.id));
