@@ -69,6 +69,41 @@ async function siteType(verdict: string | null, id: number): Promise<number | un
   return type?.id;
 }
 
+/**
+ * Правка текста ИИ проверяющим.
+ *
+ * Пишем, только если текст в поле поменяли: в поле стоит перевод, и
+ * перезаписывать оригинал переводом без нужды незачем. Правка ложится в
+ * ответ по виду, который выбрал заявитель, — его показывают заявителю и на
+ * странице случая, — и в общий вывод.
+ */
+async function saveAiText(id: number, form: FormData): Promise<void> {
+  if (!form.has("aiText")) return;
+  const text = String(form.get("aiText") ?? "").trim();
+  const was = String(form.get("aiTextWas") ?? "").trim();
+  if (!text || text === was) return;
+
+  const row = await db.report.findUnique({
+    where: { id },
+    select: { aiTypeChecks: true, violationType: { select: { slug: true } } },
+  });
+  if (!row) return;
+
+  let checks: Record<string, { found: boolean; confidence: number; explanation: string }> = {};
+  try {
+    checks = row.aiTypeChecks ? JSON.parse(row.aiTypeChecks) : {};
+  } catch {
+    checks = {};
+  }
+  const slug = row.violationType.slug;
+  checks[slug] = { found: checks[slug]?.found ?? false, confidence: checks[slug]?.confidence ?? 0, explanation: text };
+
+  await db.report.update({
+    where: { id },
+    data: { aiTypeChecks: JSON.stringify(checks), aiSummary: text },
+  });
+}
+
 async function decide(form: FormData, decision: Decision) {
   // Проверка доступа здесь, а не только на странице: действие вызывается
   // по сети и своей страницей не защищено.
@@ -101,6 +136,8 @@ async function decide(form: FormData, decision: Decision) {
   }
   const verdict = readVerdict(form.get("verdict"));
   const violationTypeId = await siteType(verdict, id);
+
+  await saveAiText(id, form);
 
   await db.report.update({
     where: { id },

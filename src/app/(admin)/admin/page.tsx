@@ -414,6 +414,11 @@ function Reasoning({ row }: { row: ReportRow }) {
 */
 function Decide({ row }: { row: ReportRow }) {
   const decided = row.status !== REPORT_STATUS.PENDING;
+  // Тот же текст, что в «Разборе ИИ» выше: ответ по виду заявителя, а нет
+  // его — общий вывод модели.
+  const aiText =
+    readable(row.checks?.[row.typeSlug]?.explanation ?? null) ??
+    (row.aiSource === "model" ? readable(row.aiSummary) : null);
 
   // Что стоит сейчас — чтобы сказать это словами в пустом пункте списка.
   // «как решил ИИ» не отвечало на вопрос «а как он решил»: чтобы узнать,
@@ -510,6 +515,19 @@ function Decide({ row }: { row: ReportRow }) {
               серым в самом поле. */}
 
         </p>
+
+        {/* Текст ИИ правится здесь же, одной формой с решением, — и до
+            публикации, и после (через «Изменить решение»). Модель пишет
+            то коряво, то мимо сути; поправленное видят заявитель и все на
+            странице случая вместо её варианта. */}
+        {aiText ? (
+          <p>
+            <label htmlFor={`ai-${row.id}`}>Разбор ИИ — можно поправить</label>
+            <br />
+            <input type="hidden" name="aiTextWas" value={aiText} />
+            <textarea id={`ai-${row.id}`} name="aiText" rows={4} cols={70} defaultValue={aiText} />
+          </p>
+        ) : null}
 
         <p>
           <label htmlFor={`note-${row.id}`}>Экспертное пояснение</label>
