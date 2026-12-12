@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { after } from "next/server";
 
 import { db } from "@/lib/db";
@@ -104,6 +105,30 @@ async function saveAiText(id: number, form: FormData): Promise<void> {
   });
 }
 
+/*
+  Куда вернуться после решения.
+
+  Раньше страница просто перерисовывалась: карточка молча исчезала из
+  очереди, и проверяющий не знал, сохранилось ли, ушло ли на сайт и куда
+  делось дело. Теперь возвращаемся в тот же список с пометкой, что сделано, —
+  страница показывает это словами сверху. Страницу списка сбрасываем на
+  первую: решённое дело в своих вкладках стоит теперь первым, а в очереди
+  сверху и так следующее по важности.
+*/
+const LIST_STATUSES = new Set(["PENDING", "APPROVED", "REJECTED", "ALL"]);
+type Done = "approved" | "rejected" | "saved" | "reopened";
+
+function backToList(form: FormData, publicId: string | null, done: Done): never {
+  const params = new URLSearchParams();
+  const status = String(form.get("listStatus") ?? "");
+  if (LIST_STATUSES.has(status)) params.set("status", status);
+  const query = String(form.get("listQuery") ?? "").trim();
+  if (query) params.set("q", query.slice(0, 200));
+  params.set("done", done);
+  if (publicId) params.set("n", publicId);
+  redirect(`/admin?${params}`);
+}
+
 async function decide(form: FormData, decision: Decision) {
   // Проверка доступа здесь, а не только на странице: действие вызывается
   // по сети и своей страницей не защищено.
@@ -116,7 +141,7 @@ async function decide(form: FormData, decision: Decision) {
   // и письмо на каждое нажатие было бы наказанием за аккуратность.
   const before = await db.report.findUnique({
     where: { id },
-    select: { status: true, moderatorComment: true, aiConfidence: true },
+    select: { status: true, moderatorComment: true, aiConfidence: true, publicId: true },
   });
 
   const note = String(form.get("note") ?? "");
@@ -183,6 +208,11 @@ async function decide(form: FormData, decision: Decision) {
   // Публичные страницы собраны заранее — после решения их надо пересобрать,
   // иначе подтверждённый случай появится только через пять минут.
   revalidatePath("/", "layout");
+
+  // Решение то же, что было, — значит, правили поля, а не судьбу дела.
+  const done: Done =
+    before?.status === decision ? "saved" : decision === REPORT_STATUS.APPROVED ? "approved" : "rejected";
+  backToList(form, before?.publicId ?? null, done);
 }
 
 export async function approveReport(form: FormData): Promise<void> {
@@ -204,16 +234,18 @@ export async function rejectReport(form: FormData): Promise<void> {
 export async function reopenReport(form: FormData): Promise<void> {
   await requireStaff();
 
-  await db.report.update({
+  const report = await db.report.update({
     where: { id: Number(form.get("id")) },
     data: {
       status: REPORT_STATUS.PENDING,
       reviewedById: null,
       reviewedAt: null,
     },
+    select: { publicId: true },
   });
 
   revalidatePath("/", "layout");
+  backToList(form, report.publicId, "reopened");
 }
 
 /*

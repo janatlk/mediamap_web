@@ -249,6 +249,9 @@ function buildWhere(filter: Filter) {
     status,
     OR: [
       { publicId: { contains: query } },
+      // Заголовок — то, чем проверяющий сам назвал дело, и по нему его и
+      // вспоминают: «то, про пенсии». Раньше по нему не искалось.
+      { headline: { contains: query } },
       { authorComment: { contains: query } },
       { city: { contains: query } },
     ],
@@ -257,11 +260,19 @@ function buildWhere(filter: Filter) {
 
 /**
  * Непроверенное — по убыванию уверенности разбора: сверху самое похожее на
- * настоящее нарушение. Всё остальное — по дате решения, как в журнале.
+ * настоящее нарушение. Решённое — по дате решения, как в журнале: только что
+ * подтверждённое или поправленное стоит первым, и искать его не надо. Раньше
+ * здесь стояла дата подачи, и дело после правки терялось где-то в середине.
  */
 function order(status: Filter["status"]) {
   if (status === REPORT_STATUS.PENDING) {
     return [{ aiConfidence: "desc" as const }, { createdAt: "asc" as const }];
+  }
+  if (status === REPORT_STATUS.APPROVED || status === REPORT_STATUS.REJECTED) {
+    return [
+      { reviewedAt: { sort: "desc" as const, nulls: "last" as const } },
+      { createdAt: "desc" as const },
+    ];
   }
   return [{ createdAt: "desc" as const }];
 }
