@@ -867,3 +867,193 @@ model Feedback {
   @@index([delivered, repliedAt])
   @@map("feedback")
 }
+
+// ---------------------------------------------------------------------------
+// Сбор данных для датасета (ТЗ на парсинг).
+//
+// Отдельный изолированный раздел: свои таблицы с приставкой collect_, ни одна
+// не ссылается на таблицы сайта. Его можно выключить или вынести в отдельное
+// приложение, не задев заявки, случаи и дайджест.
+// ---------------------------------------------------------------------------
+
+/// Проект мониторинга: набор источников и запросов.
+model CollectProject {
+  id          Int      @id @default(autoincrement())
+  name        String
+  description String?
+  /// Собирать ли по расписанию. Выключено — только по кнопке.
+  autoRun     Boolean  @default(false)
+  /// Период сбора: публикации раньше этой даты не берём.
+  since       DateTime?
+  createdAt   DateTime @default(now())
+
+  sources CollectSource[]
+  queries CollectQuery[]
+  runs    CollectRun[]
+  records CollectRecord[]
+
+  @@map("collect_projects")
+}
+
+/// Источник: лента сайта, канал Telegram, канал или поиск YouTube.
+model CollectSource {
+  id        Int     @id @default(autoincrement())
+  projectId Int
+  project   CollectProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  /// rss | telegram | youtube_channel | youtube_search
+  platform String
+  name     String
+  /// Адрес ленты, имя канала или id канала YouTube. У поиска YouTube пусто:
+  /// слова берутся из запросов проекта.
+  handle   String
+  enabled  Boolean @default(true)
+
+  lastRunAt  DateTime?
+  lastStatus String?
+  lastError  String?
+  /// Последний собранный номер или время — чтобы повторный запуск не
+  /// перекачивал всё заново.
+  cursor     String?
+
+  records CollectRecord[]
+
+  @@index([projectId])
+  @@map("collect_sources")
+}
+
+/// Поисковый запрос проекта. Синтаксис — в src/lib/collect/query.ts.
+model CollectQuery {
+  id         Int     @id @default(autoincrement())
+  projectId  Int
+  project    CollectProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name       String
+  expression String
+  /// Искать с учётом словоформ.
+  wordForms  Boolean @default(true)
+  enabled    Boolean @default(true)
+  createdAt  DateTime @default(now())
+
+  @@index([projectId])
+  @@map("collect_queries")
+}
+
+/// Один запуск сбора: когда, что нашли, что сломалось.
+model CollectRun {
+  id         Int       @id @default(autoincrement())
+  projectId  Int
+  project    CollectProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+  /// running | ok | partial | error
+  status     String    @default("running")
+  /// Кто запустил: e-mail сотрудника или «расписание».
+  startedBy  String?
+  found      Int       @default(0)
+  kept       Int       @default(0)
+  duplicates Int       @default(0)
+  /// Отчёт по источникам, JSON.
+  log        String?
+
+  @@index([projectId, startedAt])
+  @@map("collect_runs")
+}
+
+/// Собранная запись. Поля — из таблицы «Состав данных публикации» ТЗ.
+model CollectRecord {
+  id         Int      @id @default(autoincrement())
+  projectId  Int
+  project    CollectProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  sourceId   Int
+  source     CollectSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  /// Идентификатор записи в исходной системе.
+  externalId  String
+  /// post | comment | article | video | repost
+  contentType String
+  url         String
+  publishedAt DateTime?
+  collectedAt DateTime @default(now())
+
+  textOriginal   String
+  textNormalized String
+  /// ru | ky | mixed | unknown
+  language           String
+  languageConfidence Float
+  /// Эксперт поправил язык вручную.
+  languageManual     Boolean @default(false)
+
+  /// Только у страниц, СМИ и публичных лиц. У частных лиц — пусто.
+  authorLabel String?
+  /// Просмотры, реакции, комментарии — JSON.
+  metrics     String?
+  /// Есть ли фото или видео. Сами файлы не храним.
+  media       String?
+
+  parentId Int?
+  parent   CollectRecord?  @relation("Thread", fields: [parentId], references: [id], onDelete: Cascade)
+  children CollectRecord[] @relation("Thread")
+
+  /// По какому запросу нашли. Пусто — источник берётся целиком.
+  queryId Int?
+
+  /// new | annotated | excluded
+  status       String @default("new")
+  fingerprint  String
+  simhash      String
+  duplicateOfId Int?
+  duplicateOf   CollectRecord?  @relation("Duplicates", fields: [duplicateOfId], references: [id], onDelete: SetNull)
+  duplicates    CollectRecord[] @relation("Duplicates")
+
+  annotations CollectAnnotation[]
+
+  @@unique([sourceId, externalId])
+  @@index([projectId, publishedAt])
+  @@index([projectId, fingerprint])
+  @@index([projectId, status])
+  @@map("collect_records")
+}
+
+/// Категория разметки. Дерево: у подкатегории есть родитель.
+model CollectCategory {
+  id       Int     @id @default(autoincrement())
+  name     String
+  parentId Int?
+  parent   CollectCategory?  @relation("Tree", fields: [parentId], references: [id], onDelete: Cascade)
+  children CollectCategory[] @relation("Tree")
+  position Int     @default(0)
+
+  @@map("collect_categories")
+}
+
+/// Версия инструкции по разметке. Каждая оценка помнит, по какой делалась.
+model CollectGuideline {
+  id        Int      @id @default(autoincrement())
+  version   String   @unique
+  note      String?
+  createdAt DateTime @default(now())
+
+  @@map("collect_guidelines")
+}
+
+/// Экспертная оценка записи. Записей у одной публикации может быть много:
+/// разные эксперты и разные версии инструкции.
+model CollectAnnotation {
+  id        Int      @id @default(autoincrement())
+  recordId  Int
+  record    CollectRecord @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  /// Сотрудник. Без связи с таблицей пользователей сайта намеренно: раздел
+  /// изолирован, а e-mail рядом сохраняет, кто это был, даже после удаления.
+  userId    Int
+  userEmail String
+  /// Номера категорий, JSON-список.
+  categories String
+  /// human | ai — оценка эксперта или предложение модели.
+  origin    String   @default("human")
+  guideline String?
+  note      String?
+  createdAt DateTime @default(now())
+
+  @@index([recordId])
+  @@map("collect_annotations")
+}

@@ -1,0 +1,33 @@
+# Сбор данных для датасета (раздел «Сбор данных» в панели). Запускается таймером, не постоянно.
+#
+# Ставится в /etc/systemd/system/ вместе с mediamap-collect.timer:
+#   systemctl enable --now mediamap-collect.timer
+#
+# Сам по себе включать не нужно: это разовая работа, а не служба.
+[Unit]
+Description=MediaMap — сбор данных для датасета
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=mediamap
+WorkingDirectory=/srv/mediamap/web
+EnvironmentFile=/srv/mediamap/web/.env
+Environment=NODE_ENV=production
+
+ExecStart=/srv/mediamap/web/node_modules/.bin/tsx scripts/collect-run.ts
+
+# Telegram листается с паузами, YouTube собирает комментарии — обход
+# нескольких проектов идёт минуты. Полчаса с запасом.
+TimeoutStartSec=1800
+
+# Прав ровно столько же, сколько у сайта: пишем в ту же базу.
+ProtectSystem=strict
+ReadWritePaths=/srv/mediamap/web/prisma
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
