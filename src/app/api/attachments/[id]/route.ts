@@ -4,6 +4,7 @@ import { Readable } from "node:stream";
 import { currentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { ATTACHMENT_KIND, isStaff, REPORT_STATUS } from "@/lib/enums";
+import { publicCopy } from "@/server/redact";
 import { read } from "@/server/storage";
 
 /*
@@ -40,7 +41,9 @@ type Params = { params: Promise<{ id: string }> };
   что видит посетитель, и сотруднику — панель так показывает предпросмотр.
 
   Снимок, который ещё не разбирали на личные данные, наружу не отдаётся
-  вовсе: лучше пустое место на странице, чем чьё-то имя.
+  вовсе: лучше пустое место на странице, чем чьё-то имя. То же, если копии
+  нет и сделать её не вышло: в оригинале остаются EXIF и координаты съёмки,
+  даже когда размывать на нём нечего.
 */
 
 export async function GET(request: NextRequest, { params }: Params) {
@@ -54,8 +57,6 @@ export async function GET(request: NextRequest, { params }: Params) {
       mime: true,
       size: true,
       public: true,
-      redactBoxes: true,
-      redactKey: true,
       report: { select: { status: true, receiptToken: true } },
     },
   });
@@ -74,14 +75,15 @@ export async function GET(request: NextRequest, { params }: Params) {
   }
 
   // Посетителю (и предпросмотру) у снимка — только разобранная версия.
-  if (file.kind === ATTACHMENT_KIND.IMAGE) {
-    if (file.redactKey) {
-      return send(read(file.redactKey), "image/jpeg", null, published && !insider ? PUBLIC : "private, no-store");
-    }
-    if (file.redactBoxes !== "[]") return new NextResponse(null, { status: 404 });
+  // Оригиналом уходит только то, что точно видео: всё незнакомое — как снимок.
+  const cache = published && !insider ? PUBLIC : "private, no-store";
+  if (file.kind !== ATTACHMENT_KIND.VIDEO) {
+    const key = await publicCopy(id);
+    if (!key) return new NextResponse(null, { status: 404 });
+    return send(read(key), "image/jpeg", null, cache);
   }
 
-  return send(read(file.key), file.mime, file.size, published && !insider ? PUBLIC : "private, no-store");
+  return send(read(file.key), file.mime, file.size, cache);
 }
 
 const PUBLIC = "public, max-age=3600";

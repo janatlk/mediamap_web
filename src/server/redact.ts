@@ -1,9 +1,11 @@
 import { spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import sharp from "sharp";
 
+import type { Prisma } from "@/generated/prisma";
 import { db } from "@/lib/db";
 import { ATTACHMENT_KIND } from "@/lib/enums";
 import { mlServiceUrl } from "./ml-service";
@@ -159,72 +161,230 @@ function fit([x, y, w, h]: Box, width: number, height: number): Box {
 export async function render(source: string, boxes: Box[]): Promise<Buffer> {
   // failOn: "none" — снимки с телефона бывают недописаны в конце («Premature
   // end of JPEG»); браузер их показывает, и мы должны уметь их размыть.
-  const image = sharp(source, { failOn: "none" }).rotate();
-  const { width = 0, height = 0 } = await image.metadata();
-  const base = await image.toBuffer();
+  //
+  // Размеры берём у повёрнутой картинки. metadata() отвечает про файл до
+  // поворота: у портретного фото с телефона ширина и высота оказывались
+  // перепутаны, рамки обрезались по чужому краю, и низ оставался открытым.
+  const { data: base, info } = await sharp(source, { failOn: "none" })
+    .rotate()
+    .toBuffer({ resolveWithObject: true });
+  const { width, height } = info;
 
   const patches = await Promise.all(
-    boxes.map(async ([x, y, w, h]) => {
-      const left = Math.max(0, Math.min(x, width - 1));
-      const top = Math.max(0, Math.min(y, height - 1));
-      const bw = Math.max(1, Math.min(w, width - left));
-      const bh = Math.max(1, Math.min(h, height - top));
-      const cell = Math.max(6, Math.round(Math.min(bw, bh) / 6));
-      const tiny = await sharp(base)
-        .extract({ left, top, width: bw, height: bh })
-        .resize(Math.max(1, Math.round(bw / cell)), Math.max(1, Math.round(bh / cell)), { kernel: "nearest" })
-        .toBuffer();
-      const input = await sharp(tiny).resize(bw, bh, { kernel: "nearest" }).blur(Math.max(2, cell / 2)).toBuffer();
-      return { input, left, top };
+    boxes.flatMap(([x, y, w, h]) => {
+      // Наружу округляем, а не внутрь: лишний пиксель размытия безвреден.
+      const left = Math.max(0, Math.floor(x));
+      const top = Math.max(0, Math.floor(y));
+      const bw = Math.min(width, Math.ceil(x + w)) - left;
+      const bh = Math.min(height, Math.ceil(y + h)) - top;
+      return bw > 0 && bh > 0 ? [patch(base, left, top, bw, bh)] : [];
     }),
   );
 
-  return sharp(base).composite(patches).jpeg({ quality: 88 }).toBuffer();
+  // Метаданные sharp по умолчанию не переносит: EXIF и координаты съёмки
+  // остаются в оригинале. Белая подложка — для прозрачных PNG: в JPEG
+  // прозрачности нет, и без неё фон стал бы чёрным.
+  return sharp(base).composite(patches).flatten({ background: "#ffffff" }).jpeg({ quality: 88 }).toBuffer();
 }
 
-/** Сохраняет прямоугольники и копию. Пустой список — копия не нужна. */
-export async function applyBoxes(id: string, boxes: Box[], by: "auto" | "manual"): Promise<void> {
-  const file = await db.attachment.findUnique({ where: { id }, select: { key: true, redactKey: true } });
-  if (!file) return;
+async function patch(base: Buffer, left: number, top: number, width: number, height: number) {
+  const cell = Math.max(6, Math.round(Math.min(width, height) / 6));
+  const tiny = await sharp(base)
+    .extract({ left, top, width, height })
+    .resize(Math.max(1, Math.round(width / cell)), Math.max(1, Math.round(height / cell)), { kernel: "nearest" })
+    .toBuffer();
+  const input = await sharp(tiny)
+    .resize(width, height, { kernel: "nearest" })
+    .blur(Math.max(2, cell / 2))
+    .toBuffer();
+  return { input, left, top };
+}
 
-  const key = boxes.length ? await put(await render(filePath(file.key), boxes), "jpg") : null;
-  await db.attachment.update({
-    where: { id },
-    data: {
-      redactBoxes: JSON.stringify(boxes),
-      redactKey: key,
-      redactedAt: new Date(),
-      redactBy: by,
-    },
+/** Условие, при котором запись ещё в силе: снимок с тех пор не меняли. */
+type Guard = Pick<Prisma.AttachmentWhereInput, "redactBoxes" | "redactBy" | "redactedAt">;
+
+/*
+  Подменяет публичную копию: новый файл → строка в базе → удаление старого.
+  Порядок важен: оборвись всё посередине, останется лишний файл, а не
+  строка, ведущая в пустоту.
+
+  Запись идёт с условием на прежний redactKey. Иначе две одновременные
+  записи прочли бы один и тот же старый ключ, и файл проигравшей остался
+  бы лежать навсегда. Если сменился только ключ — пробуем ещё раз; если
+  не выполняется guard — уступаем и убираем за собой. false — уступили.
+*/
+async function swapCopy(
+  id: string,
+  copy: Buffer,
+  guard: Guard = {},
+  data: Prisma.AttachmentUpdateManyMutationInput = {},
+): Promise<boolean> {
+  const key = await put(copy, "jpg");
+  try {
+    for (;;) {
+      const row = await db.attachment.findFirst({ where: { id, ...guard }, select: { redactKey: true } });
+      if (!row) {
+        await remove(key);
+        return false;
+      }
+      const { count } = await db.attachment.updateMany({
+        where: { id, ...guard, redactKey: row.redactKey },
+        data: { ...data, redactKey: key },
+      });
+      if (count) {
+        if (row.redactKey) await remove(row.redactKey);
+        return true;
+      }
+    }
+  } catch (error) {
+    await remove(key);
+    throw error;
+  }
+}
+
+/**
+ * Сохраняет прямоугольники и копию.
+ *
+ * Копия нужна и при пустом списке: закрывать на снимке нечего, но в самом
+ * файле остаются EXIF и координаты съёмки, поэтому оригинал наружу не идёт
+ * никогда. false — запись не состоялась: файла нет или guard не выполнен.
+ */
+export async function applyBoxes(
+  id: string,
+  boxes: Box[],
+  by: "auto" | "manual",
+  guard: Guard = {},
+): Promise<boolean> {
+  const file = await db.attachment.findUnique({ where: { id }, select: { key: true } });
+  if (!file) return false;
+
+  return swapCopy(id, await render(filePath(file.key), boxes), guard, {
+    redactBoxes: JSON.stringify(boxes),
+    redactedAt: new Date(),
+    redactBy: by,
   });
-  if (file.redactKey) await remove(file.redactKey);
+}
+
+export type CopyResult = "same" | "changed" | "skipped" | "failed";
+
+/**
+ * Перерисовывает копию по уже сохранённым прямоугольникам, без модели.
+ *
+ * Сами прямоугольники, redactBy и redactedAt не трогает: решение прежнее,
+ * меняется только файл. Копия и так верная — «same», ничего не пишем;
+ * поэтому повторный запуск безвреден. Без apply только говорит, что было бы.
+ */
+export async function regenerateCopy(id: string, { apply = false } = {}): Promise<CopyResult> {
+  const file = await db.attachment.findUnique({
+    where: { id },
+    select: { key: true, kind: true, redactBoxes: true, redactKey: true },
+  });
+  if (!file || file.kind !== ATTACHMENT_KIND.IMAGE || file.redactBoxes === null) return "skipped";
+
+  // Испорченный список — не то же, что пустой: по нему вышла бы копия без
+  // размытия. Такой снимок остаётся закрытым, пока его не разберут заново.
+  const boxes = strictBoxes(file.redactBoxes);
+  if (!boxes) return "failed";
+
+  const copy = await render(filePath(file.key), boxes);
+  const old = file.redactKey ? await readFile(filePath(file.redactKey)).catch(() => null) : null;
+  if (old?.equals(copy)) return "same";
+  if (!apply) return "changed";
+
+  // Пока рисовали, прямоугольники могли поправить — тогда копия устарела.
+  return (await swapCopy(id, copy, { redactBoxes: file.redactBoxes })) ? "changed" : "skipped";
+}
+
+const making = new Map<string, Promise<string | null>>();
+
+/**
+ * Ключ публичной копии. null — показывать посетителю нечего.
+ *
+ * До декабря 2026 при пустом списке копию не делали и отдавали оригинал.
+ * Для таких строк рисуем её при первом обращении: иначе между выкладкой и
+ * запуском scripts/regenerate-redacted.ts эти снимки пропали бы с сайта.
+ * Одновременные запросы ждут одну и ту же работу, а не рисуют каждый свою.
+ */
+export function publicCopy(id: string): Promise<string | null> {
+  const running = making.get(id);
+  if (running) return running;
+
+  const work = (async () => {
+    const select = { redactKey: true } as const;
+    const file = await db.attachment.findUnique({ where: { id }, select });
+    if (!file || file.redactKey) return file?.redactKey ?? null;
+    await regenerateCopy(id, { apply: true });
+    return (await db.attachment.findUnique({ where: { id }, select }))?.redactKey ?? null;
+  })()
+    .catch((error) => {
+      console.error(`размытие: не вышла копия файла ${id}`, error);
+      return null;
+    })
+    .finally(() => making.delete(id));
+
+  making.set(id, work);
+  return work;
 }
 
 export type RedactResult = "done" | "skipped" | "failed";
+
+/*
+  Снимок, уже повёрнутый как на экране.
+
+  Поиск, модель и редактор обязаны говорить об одних и тех же пикселях.
+  OpenCV и браузер поворот из EXIF учитывают, а модели уходил исходный
+  файл — и увидит ли она его повёрнутым, от нас не зависело. Поэтому
+  повёрнутый снимок выпрямляем заранее и даём всем один и тот же.
+*/
+async function withUpright<T>(
+  source: string,
+  mime: string,
+  use: (file: string, mime: string) => Promise<T>,
+): Promise<T> {
+  const { orientation = 1 } = await sharp(source, { failOn: "none" }).metadata();
+  if (orientation === 1) return use(source, mime);
+
+  const dir = await mkdtemp(path.join(tmpdir(), "redact-"));
+  try {
+    const file = path.join(dir, "upright.jpg");
+    await sharp(source, { failOn: "none" })
+      .rotate()
+      .flatten({ background: "#ffffff" })
+      .jpeg({ quality: 92 })
+      .toFile(file);
+    return await use(file, "image/jpeg");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
 
 /**
  * Полный автопрогон для одного файла.
  *
  * Ручную правку не затирает: если проверяющий уже поправил прямоугольники,
  * автоматика молчит, пока её не попросят явно (force).
+ *
+ * Модель думает до нескольких минут, и за это время снимок могли поправить
+ * руками. Поэтому пишем, только если он всё ещё такой, каким был в начале;
+ * force разрешает затереть прежнюю правку, но не сделанную уже после.
  */
 export async function redactAttachment(id: string, { force = false } = {}): Promise<RedactResult> {
   const file = await db.attachment.findUnique({
     where: { id },
-    select: { key: true, kind: true, mime: true, redactBy: true },
+    select: { key: true, kind: true, mime: true, redactBoxes: true, redactBy: true, redactedAt: true },
   });
   if (!file || file.kind !== ATTACHMENT_KIND.IMAGE) return "skipped";
   if (file.redactBy === "manual" && !force) return "skipped";
 
-  const source = filePath(file.key);
-  const found = await detect(source);
-  if (!found) return "failed";
+  const boxes = await withUpright(filePath(file.key), file.mime, async (source, mime) => {
+    const found = await detect(source);
+    const decision = found && (await decide(await readFile(source), mime, found));
+    return decision ? boxesFrom(found, decision) : null;
+  });
+  if (!boxes) return "failed";
 
-  const decision = await decide(await readFile(source), file.mime, found);
-  if (!decision) return "failed";
-
-  await applyBoxes(id, boxesFrom(found, decision), "auto");
-  return "done";
+  const { redactBoxes, redactBy, redactedAt } = file;
+  return (await applyBoxes(id, boxes, "auto", { redactBoxes, redactBy, redactedAt })) ? "done" : "skipped";
 }
 
 /** Все снимки сообщения — после подачи, в фоне. */
@@ -239,14 +399,24 @@ export async function redactReport(reportId: number): Promise<void> {
   }
 }
 
+const isBox = (box: unknown): box is Box =>
+  Array.isArray(box) && box.length === 4 && box.every((n) => Number.isFinite(n));
+
+/** Список целиком или null, если в нём хоть что-то не прямоугольник. */
+function strictBoxes(raw: string): Box[] | null {
+  try {
+    const value: unknown = JSON.parse(raw);
+    return Array.isArray(value) && value.every(isBox) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 export const parseBoxes = (raw: string | null): Box[] | null => {
   if (raw === null) return null;
   try {
     const value: unknown = JSON.parse(raw);
-    if (!Array.isArray(value)) return [];
-    return value.filter(
-      (box): box is Box => Array.isArray(box) && box.length === 4 && box.every((n) => Number.isFinite(n)),
-    );
+    return Array.isArray(value) ? value.filter(isBox) : [];
   } catch {
     return [];
   }

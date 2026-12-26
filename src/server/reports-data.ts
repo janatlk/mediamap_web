@@ -96,6 +96,7 @@ export type ReportRow = {
     /** Размытие личных данных, см. src/server/redact.ts. */
     redactBoxes: string | null;
     redactBy: string | null;
+    redactedAt: Date | null;
   }[];
 };
 
@@ -167,6 +168,7 @@ export async function loadReports(filter: Filter): Promise<Page> {
             qrSummary: true,
             redactBoxes: true,
             redactBy: true,
+            redactedAt: true,
           },
           orderBy: { createdAt: "asc" },
         },
@@ -326,6 +328,7 @@ function toRow(row: {
     qrSummary: string | null;
     redactBoxes: string | null;
     redactBy: string | null;
+    redactedAt: Date | null;
   }[];
   aiChecks: {
     claim: string | null;

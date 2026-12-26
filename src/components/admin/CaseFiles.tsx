@@ -27,6 +27,7 @@ type File = {
   /** Размытие личных данных: JSON-список прямоугольников, см. redact.ts. */
   redactBoxes: string | null;
   redactBy: string | null;
+  redactedAt: Date | null;
 };
 
 export default function CaseFiles({ items }: { items: File[] }) {
@@ -45,7 +46,12 @@ export default function CaseFiles({ items }: { items: File[] }) {
               // Снимок — сразу в редакторе размытия: решение «показать на
               // сайте» принимают, глядя на то, что закроется, а не на
               // оригинал (декабрь 2026).
+              //
+              // key меняется с каждым разбором: редактор помнит рамки у
+              // себя, и без этого после «Найти заново» показывал бы старые,
+              // а «Сохранить» записало бы их поверх новых.
               <RedactEditor
+                key={file.redactedAt?.getTime() ?? "new"}
                 id={file.id}
                 name={file.name}
                 boxes={parseBoxes(file.redactBoxes)}
