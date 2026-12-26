@@ -61,6 +61,17 @@ async function askService(
   return (await response.json()) as TranslateReply;
 }
 
+/** Уже готовый перевод. null — его ещё не делали. */
+export async function savedTranslation(
+  newsId: number,
+  target: TranslationLang,
+): Promise<Translated | null> {
+  const saved = await db.newsTranslation.findUnique({
+    where: { newsId_lang: { newsId, lang: target } },
+  });
+  return saved && { title: fixCountryName(saved.title), snippet: fixCountryName(saved.snippet) };
+}
+
 /**
  * Перевод одной новости — из памяти или свежий.
  *
@@ -72,10 +83,8 @@ export async function translateNewsItem(
   newsId: number,
   target: TranslationLang,
 ): Promise<Translated> {
-  const saved = await db.newsTranslation.findUnique({
-    where: { newsId_lang: { newsId, lang: target } },
-  });
-  if (saved) return { title: fixCountryName(saved.title), snippet: fixCountryName(saved.snippet) };
+  const saved = await savedTranslation(newsId, target);
+  if (saved) return saved;
 
   const item = await db.newsItem.findUnique({ where: { id: newsId } });
   if (!item) throw new Error("новости нет");

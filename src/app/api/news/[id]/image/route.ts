@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { db } from "@/lib/db";
+import { safeFetch } from "@/server/safe-fetch";
 
 /*
   Картинка заметки дайджеста.
@@ -12,7 +13,9 @@ import { db } from "@/lib/db";
   <img> ломалась бы пустым квадратом.
 
   Открытым пересыльщиком это не делает: адрес берётся из нашей базы по
-  номеру заметки, а не из запроса. Произвольную ссылку сюда не подсунуть.
+  номеру заметки, а не из запроса. Но в базу он попал из чужой ленты, и
+  поэтому ходим за ним через safeFetch: лента могла назвать картинкой адрес
+  внутри нашей сети.
 */
 
 /** Ждём недолго: пустое место в ленте лучше, чем ожидающая страница. */
@@ -41,25 +44,24 @@ export async function GET(_request: Request, { params }: Params) {
   if (!row?.image) return new NextResponse(null, { status: 404 });
 
   try {
-    const response = await fetch(row.image, {
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+    const response = await safeFetch(row.image, {
+      timeoutMs: TIMEOUT_MS,
+      maxBytes: MAX_BYTES,
       headers: {
         "User-Agent": "MediaMapBot/1.0 (+https://mediamap.kg)",
         Accept: "image/*",
         // Издания, отдающие картинки только своим, смотрят на эту строку.
         Referer: row.link,
       },
-      redirect: "follow",
     });
 
     const type = response.headers.get("content-type")?.split(";")[0]?.trim();
     if (!response.ok || !type || !ALLOWED.has(type)) {
+      await response.body?.cancel();
       return new NextResponse(null, { status: 404 });
     }
 
     const body = await response.arrayBuffer();
-    if (body.byteLength > MAX_BYTES)
-      return new NextResponse(null, { status: 404 });
 
     return new NextResponse(body, {
       headers: {
@@ -71,7 +73,8 @@ export async function GET(_request: Request, { params }: Params) {
       },
     });
   } catch {
-    // Издание не ответило или оборвало соединение — показывать нечего.
+    // Издание не ответило, файл слишком велик или адрес ведёт не наружу —
+    // показывать нечего.
     return new NextResponse(null, { status: 404 });
   }
 }

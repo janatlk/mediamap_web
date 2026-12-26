@@ -7,7 +7,10 @@ import {
   sitemapItems,
   sitemapSince,
 } from "@/server/news-sitemap";
+import { safeFetch } from "@/server/safe-fetch";
 import { RSS } from "../fixtures/feeds";
+
+vi.mock("@/server/safe-fetch", () => ({ safeFetch: vi.fn() }));
 
 // Карта сайта вместо ленты — так собирается Govori.TV, у которого RSS выключен.
 
@@ -80,11 +83,11 @@ describe("itemFromHead", () => {
 });
 
 describe("sitemapItems", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => vi.mocked(safeFetch).mockReset());
 
   it("открывает только правленное после since, свежие первыми", async () => {
     const opened: string[] = [];
-    vi.stubGlobal("fetch", async (url: string) => {
+    vi.mocked(safeFetch).mockImplementation(async (url: string) => {
       opened.push(url);
       return new Response(HEAD);
     });

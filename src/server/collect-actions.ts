@@ -12,6 +12,7 @@ import { parseQuery, QueryError } from "@/lib/collect/query";
 import { classify, mlEnabled } from "./ml-service";
 import { PLATFORMS } from "./collect/sources";
 import { runProject, RunBusy } from "./collect/run";
+import { refusalReason } from "./safe-fetch";
 
 /*
   Действия раздела «Сбор данных».
@@ -89,6 +90,8 @@ export async function addSource(form: FormData) {
 
   if (kind === "rss") {
     if (!/^https?:\/\/\S+$/.test(handle)) back(projectPath(projectId), "Нужен адрес ленты, начиная с https://");
+    const refusal = await refusalReason(handle);
+    if (refusal) back(projectPath(projectId), refusal);
   } else if (kind === "telegram") {
     const channel = channelName(handle);
     if (!channel) back(projectPath(projectId), "Не похоже на публичный канал: нужен @имя или ссылка t.me/имя");

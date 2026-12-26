@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { decodeEntities } from "@/lib/format";
 import { imageFromFeed, imageFromHtml, imageFromPage } from "./news-image";
 import { parseSitemap, sitemapItems, sitemapSince } from "./news-sitemap";
+import { safeFetch } from "./safe-fetch";
 
 /*
   Сборщик дайджеста: обходит ленты источников и складывает подходящие
@@ -187,25 +188,22 @@ export function parseFeed(xml: string): FeedItem[] {
 }
 
 async function fetchFeed(url: string): Promise<string> {
-  const stop = AbortSignal.timeout(FETCH_TIMEOUT_MS);
-  const response = await fetch(url, {
-    signal: stop,
+  const response = await safeFetch(url, {
+    timeoutMs: FETCH_TIMEOUT_MS,
+    maxBytes: MAX_FEED_BYTES,
     headers: {
       // Без внятного User-Agent часть изданий отдаёт 403.
       "User-Agent": "MediaMapBot/1.0 (+https://mediamap.kg)",
       Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml",
     },
-    redirect: "follow",
   });
 
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-
-  const body = await response.arrayBuffer();
-  if (body.byteLength > MAX_FEED_BYTES) {
-    throw new Error(`лента больше ${MAX_FEED_BYTES} байт`);
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`HTTP ${response.status}`);
   }
 
-  return new TextDecoder("utf-8").decode(body);
+  return new TextDecoder("utf-8").decode(await response.arrayBuffer());
 }
 
 export type SourceReport = {

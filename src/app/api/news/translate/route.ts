@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
-import { isTranslationLang, translateNewsItem } from "@/server/translate";
+import { takeTranslateSlot } from "@/server/rate-limit";
+import { isTranslationLang, savedTranslation, translateNewsItem } from "@/server/translate";
 
 /*
   Перевод заметки — обычным обработчиком, а не серверным действием.
@@ -38,6 +39,19 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
 
   try {
+    // Готовое отдаём без счёта: его читают все, и нам оно ничего не стоит.
+    const saved = await savedTranslation(id as number, lang);
+    if (saved) return NextResponse.json({ status: "ok", text: saved });
+
+    // Входа здесь нет, а каждый перевод — секунды процессора.
+    const slot = await takeTranslateSlot();
+    if (!slot.ok) {
+      return NextResponse.json(
+        { status: "error", error: "wait", seconds: slot.seconds },
+        { status: 429 },
+      );
+    }
+
     const text = await translateNewsItem(id as number, lang);
     return NextResponse.json({ status: "ok", text });
   } catch (error) {

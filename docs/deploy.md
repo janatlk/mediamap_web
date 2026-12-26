@@ -264,11 +264,24 @@ journalctl -u mediamap-bot -n 20   # «Telegram-бот запущен…» и н
 заявитель, к моменту проверки часто уже удаляют, и снимок остаётся
 единственным свидетельством.
 
+На сервере это делает `mediamap-backup.timer` каждую ночь. Перед выкладкой
+копию снимают руками:
+
 ```bash
-# в cron, ежедневно
-tar czf /var/backups/mediamap-$(date +%F).tgz \
-    /srv/mediamap/web/prisma/dev.db /srv/mediamap/web/uploads
+systemctl start mediamap-backup
 ```
+
+**Копировать `dev.db` через `cp` или `tar` нельзя.** База работает в режиме
+WAL: свежие записи лежат рядом, в `dev.db-wal`, и в копию одного файла они не
+попадут. Нужен встроенный механизм SQLite, он даёт целый снимок на ходу:
+
+```bash
+sqlite3 prisma/dev.db ".backup /var/backups/dev.db"
+```
+
+**Восстановление:** остановить сайт и таймеры, удалить `dev.db-wal` и
+`dev.db-shm` от прежней базы, положить копию на место `dev.db`, запустить.
+Чужой `-wal` рядом с восстановленной базой её испортит.
 
 **Ключи от OpenAI и Brave живут только в `.env` на сервере.** В git их нет и
 быть не должно.

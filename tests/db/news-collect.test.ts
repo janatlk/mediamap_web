@@ -2,8 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { db } from "@/lib/db";
 import { collectNews } from "@/server/news-collect";
+import { safeFetch } from "@/server/safe-fetch";
 import { ATOM, RSS } from "../fixtures/feeds";
 import { wipe } from "./db-helpers";
+
+vi.mock("@/server/safe-fetch", () => ({ safeFetch: vi.fn() }));
 
 /*
   Сборщик целиком: ленты подменяем ответами из fixtures, базу — тестовой.
@@ -20,15 +23,14 @@ const FEEDS: Record<string, () => Response> = {
 beforeEach(async () => {
   await wipe();
   vi.useFakeTimers({ now: new Date("2026-10-26T06:00:00Z"), toFake: ["Date"] });
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string) => (FEEDS[url] ?? (() => new Response("", { status: 404 })))()),
+  vi.mocked(safeFetch).mockImplementation(async (url: string) =>
+    (FEEDS[url] ?? (() => new Response("", { status: 404 })))(),
   );
 });
 
 afterEach(() => {
   vi.useRealTimers();
-  vi.unstubAllGlobals();
+  vi.mocked(safeFetch).mockReset();
 });
 
 describe("collectNews", () => {
@@ -95,7 +97,7 @@ describe("collectNews", () => {
     });
     const report = await collectNews();
     expect(report.sources[0].error).toBe("нет ключевых слов для языка «ky»");
-    expect(fetch).not.toHaveBeenCalled();
+    expect(safeFetch).not.toHaveBeenCalled();
   });
 
   it("выключенный источник не обходит", async () => {

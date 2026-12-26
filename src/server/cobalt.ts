@@ -14,6 +14,7 @@
 */
 
 import { VIDEO_MAX_BYTES, VIDEO_TYPES } from "@/lib/video-rules";
+import { safeFetch } from "./safe-fetch";
 
 export type Fetched = { data: Buffer; mime: string; title: string | null };
 
@@ -45,7 +46,7 @@ export async function fetchVideo(link: string): Promise<Fetched> {
 
   for (const quality of QUALITIES) {
     const media = await resolve(link, quality);
-    const file = await download(media.url);
+    const file = await download(media.url, media.own);
 
     if (file === "too-big") {
       tooBig = true;
@@ -66,7 +67,7 @@ export async function fetchVideo(link: string): Promise<Fetched> {
 async function resolve(
   link: string,
   quality: string,
-): Promise<{ url: string; title: string | null }> {
+): Promise<{ url: string; own: boolean; title: string | null }> {
   let answer: Record<string, unknown>;
 
   try {
@@ -92,6 +93,7 @@ async function resolve(
   if (status === "tunnel" || status === "redirect" || status === "local-processing") {
     return {
       url: String(answer.url ?? ""),
+      own: status === "tunnel" || ownAddress(String(answer.url ?? "")),
       title: typeof answer.filename === "string" ? cleanTitle(answer.filename) : null,
     };
   }
@@ -105,7 +107,7 @@ async function resolve(
     const first = (answer.picker as { type?: string; url?: string }[]).find(
       (item) => item.type === "video" || !item.type,
     );
-    if (first?.url) return { url: first.url, title: null };
+    if (first?.url) return { url: first.url, own: ownAddress(first.url), title: null };
     throw new LinkError("По этой ссылке видео нет, только картинки");
   }
 
@@ -123,16 +125,35 @@ async function resolve(
   throw new LinkError("Ссылка не открылась: пост удалён или недоступен");
 }
 
-/** Качает файл, обрывая слишком большой, чтобы не тянуть гигабайт впустую. */
+/** Ведёт ли ссылка на сам инстанс Cobalt. */
+function ownAddress(url: string): boolean {
+  try {
+    return new URL(url).origin === new URL(String(process.env.COBALT_URL)).origin;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Качает файл, обрывая слишком большой, чтобы не тянуть гигабайт впустую.
+ *
+ * own — файл отдаёт сам Cobalt. Он может стоять во внутренней сети, и
+ * проверка на внешний адрес его бы не пустила. Все прочие ссылки Cobalt
+ * взял из ответа чужого сайта, и их открываем с проверкой.
+ */
 async function download(
   url: string,
+  own: boolean,
 ): Promise<{ data: Buffer; mime: string } | "too-big"> {
-  const response = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) }).catch(
-    (error) => {
-      console.error("файл по ссылке не скачался:", error);
-      throw new LinkError("Файл не скачался. Попробуйте ещё раз");
-    },
-  );
+  const request = own
+    ? fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) })
+    : // Размер считаем ниже сами: там превышение — не ошибка, а повод
+      // попросить качество пониже.
+      safeFetch(url, { timeoutMs: TIMEOUT_MS, maxBytes: Infinity });
+  const response = await request.catch((error) => {
+    console.error("файл по ссылке не скачался:", error);
+    throw new LinkError("Файл не скачался. Попробуйте ещё раз");
+  });
 
   if (!response.ok || !response.body) {
     throw new LinkError(`Файл не скачался: сервис ответил ${response.status}`);

@@ -18,6 +18,7 @@
 */
 
 import { decodeEntities } from "@/lib/format";
+import { safeFetch } from "./safe-fetch";
 
 /** Сколько ждать страницу материала. Дольше — остаёмся без картинки. */
 const PAGE_TIMEOUT_MS = 10_000;
@@ -108,15 +109,19 @@ export function meta(head: string, key: string): string | null {
  */
 export async function pageHead(pageUrl: string): Promise<string | null> {
   try {
-    const response = await fetch(pageUrl, {
-      signal: AbortSignal.timeout(PAGE_TIMEOUT_MS),
+    const response = await safeFetch(pageUrl, {
+      timeoutMs: PAGE_TIMEOUT_MS,
+      // Большая страница — не ошибка: читаем голову и останавливаемся сами.
+      maxBytes: Infinity,
       headers: {
         "User-Agent": "MediaMapBot/1.0 (+https://mediamap.kg)",
         Accept: "text/html",
       },
-      redirect: "follow",
     });
-    if (!response.ok || !response.body) return null;
+    if (!response.ok || !response.body) {
+      await response.body?.cancel();
+      return null;
+    }
 
     const reader = response.body.getReader();
     const decoder = new TextDecoder("utf-8");

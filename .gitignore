@@ -45,6 +45,8 @@ next-env.d.ts
 .env*.local
 dev.db
 dev.db-journal
+dev.db-wal
+dev.db-shm
 src/generated/
 
 # Приложенные к сообщениям файлы. В репозитории им не место.

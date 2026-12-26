@@ -1,5 +1,6 @@
 import { parseFeed } from "@/server/news-collect";
 import { parseChannelPage } from "@/lib/collect/telegram-parse";
+import { safeFetch } from "@/server/safe-fetch";
 
 /*
   Источники сбора. Каждый отдаёт записи одного вида — Fetched, — и дальше
@@ -39,15 +40,16 @@ const TIMEOUT_MS = 20_000;
 const MAX_BYTES = 5 * 1024 * 1024;
 
 async function getText(url: string): Promise<string> {
-  const response = await fetch(url, {
+  const response = await safeFetch(url, {
     headers: { "User-Agent": UA },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-    redirect: "follow",
+    timeoutMs: TIMEOUT_MS,
+    maxBytes: MAX_BYTES,
   });
-  if (!response.ok) throw new Error(`ответ ${response.status}`);
-  const body = await response.arrayBuffer();
-  if (body.byteLength > MAX_BYTES) throw new Error("ответ больше 5 МБ");
-  return new TextDecoder("utf-8").decode(body);
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`ответ ${response.status}`);
+  }
+  return new TextDecoder("utf-8").decode(await response.arrayBuffer());
 }
 
 // --- Лента сайта -------------------------------------------------------------

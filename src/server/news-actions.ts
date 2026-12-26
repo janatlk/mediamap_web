@@ -8,6 +8,7 @@ import { requireEditor } from "@/lib/guard";
 import { READY_LANGUAGES } from "@/lib/i18n";
 import { NEWS_LANGS } from "@/lib/news-langs";
 import { collectNews } from "./news-collect";
+import { refusalReason } from "./safe-fetch";
 
 /*
   Управление сборщиком дайджеста из панели.
@@ -82,6 +83,9 @@ export async function addSource(
     select: { name: true },
   });
   if (exists) return { error: `Такая лента уже есть: ${exists.name}` };
+
+  const refusal = await refusalReason(parsed.data.feedUrl);
+  if (refusal) return { error: refusal };
 
   await db.newsSource.create({ data: parsed.data });
   refresh();

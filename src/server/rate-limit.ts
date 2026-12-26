@@ -151,12 +151,26 @@ export const REGISTER_LIMITS: Limits = {
   forgiveMs: 60 * 60 * 1000,
 };
 
+/*
+  Перевод новостей. Считаем только те, что пришлось делать модели: готовый
+  перевод отдаётся из базы и не стоит ничего. Порог высокий — человек,
+  который переводит подряд всю страницу дайджеста, ничего дурного не делает,
+  а за одним адресом мобильного оператора таких бывает несколько.
+*/
+export const TRANSLATE_LIMITS: Limits = {
+  burst: 30,
+  windowMs: 5 * 60 * 1000,
+  pausesMs: [30 * 1000, 60 * 1000, 5 * 60 * 1000],
+  forgiveMs: 10 * 60 * 1000,
+};
+
 const hits = new Map<string, Record>();
 const logins = new Map<string, Record>();
 const accountLogins = new Map<string, Record>();
 const registrations = new Map<string, Record>();
 const checks = new Map<string, Record>();
 const questions = new Map<string, Record>();
+const translations = new Map<string, Record>();
 
 /**
  * Адрес отправителя.
@@ -206,6 +220,11 @@ export async function takeCheckSlot(): Promise<Decision> {
 /** Можно ли задать ассистенту ещё один вопрос. Свой счёт, как у проверки. */
 export async function takeAssistantSlot(): Promise<Decision> {
   return take(questions, ASSISTANT_LIMITS);
+}
+
+/** Можно ли попросить у модели ещё один перевод новости. Готовые не считаем. */
+export async function takeTranslateSlot(): Promise<Decision> {
+  return take(translations, TRANSLATE_LIMITS);
 }
 
 /** Можно ли завести с этого адреса ещё один аккаунт. */
@@ -307,7 +326,7 @@ export function decide(
 */
 const sweeper = setInterval(() => {
   const now = Date.now();
-  for (const store of [hits, checks, questions, logins, accountLogins, registrations]) sweep(store, now);
+  for (const store of [hits, checks, questions, translations, logins, accountLogins, registrations]) sweep(store, now);
 }, MEMORY_MS);
 
 function sweep(store: Map<string, Record>, now: number): void {
