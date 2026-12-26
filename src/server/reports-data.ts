@@ -31,6 +31,8 @@ export type ReportRow = {
   headline: string | null;
   typeSlug: string;
   story: string | null;
+  /** Публичный вариант рассказа. Null — не правили, пусто — не показывать. */
+  publicStory: string | null;
   link: string | null;
   source: string | null;
   city: string | null;
@@ -255,6 +257,7 @@ function buildWhere(filter: Filter) {
       // вспоминают: «то, про пенсии». Раньше по нему не искалось.
       { headline: { contains: query } },
       { authorComment: { contains: query } },
+      { publicComment: { contains: query } },
       { city: { contains: query } },
     ],
   };
@@ -298,6 +301,7 @@ function toRow(row: {
   channel: string;
   headline: string | null;
   authorComment: string | null;
+  publicComment: string | null;
   mediaLink: string | null;
   city: string | null;
   regionCode: string | null;
@@ -348,6 +352,7 @@ function toRow(row: {
     headline: row.headline,
     typeSlug: row.violationType.slug,
     story: row.authorComment,
+    publicStory: row.publicComment,
     link: row.mediaLink,
     source: hostFromUrl(row.mediaLink),
     city: row.city,

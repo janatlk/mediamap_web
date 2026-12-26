@@ -7,6 +7,7 @@ import { after } from "next/server";
 import { db } from "@/lib/db";
 import { ATTACHMENT_KIND, REPORT_STATUS } from "@/lib/enums";
 import { requireStaff } from "@/lib/guard";
+import { editedComment } from "@/lib/public-comment";
 import { applyBoxes, parseBoxes, redactAttachment } from "./redact";
 import { notifyReporter, whatChanged } from "./report-notifications";
 import { warmReport } from "./text-translation";
@@ -141,7 +142,7 @@ async function decide(form: FormData, decision: Decision) {
   // и письмо на каждое нажатие было бы наказанием за аккуратность.
   const before = await db.report.findUnique({
     where: { id },
-    select: { status: true, moderatorComment: true, aiConfidence: true, publicId: true },
+    select: { status: true, moderatorComment: true, aiConfidence: true, publicId: true, authorComment: true },
   });
 
   const note = String(form.get("note") ?? "");
@@ -162,6 +163,16 @@ async function decide(form: FormData, decision: Decision) {
   const verdict = readVerdict(form.get("verdict"));
   const violationTypeId = await siteType(verdict, id);
 
+  // Публичный вариант рассказа. Поля в форме нет — не трогаем: пустота
+  // здесь значит «не показывать», и принять за неё отсутствие нельзя.
+  const publicComment = form.has("publicComment")
+    ? editedComment(
+        before?.authorComment ?? null,
+        String(form.get("publicCommentWas") ?? ""),
+        String(form.get("publicComment") ?? ""),
+      )
+    : undefined;
+
   await saveAiText(id, form);
 
   await db.report.update({
@@ -172,6 +183,8 @@ async function decide(form: FormData, decision: Decision) {
       // «сохранить заголовок» означала бы, что о ней забудут.
       headline: headline.trim() || null,
       moderatorComment: note.trim() || null,
+      // undefined Prisma пропускает: правки не было.
+      publicComment,
 
       // Правки поверх модели. Оценку модели не трогаем — см. схему.
       reviewVerdict: verdict,

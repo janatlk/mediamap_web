@@ -2,6 +2,7 @@ import { db } from "@/lib/db";
 import { REPORT_STATUS } from "@/lib/enums";
 import { decodeEntities } from "@/lib/format";
 import { getDictionary, type Lang } from "@/lib/i18n";
+import { publicCommentOf } from "@/lib/public-comment";
 import { splitPublisher } from "./news-data";
 
 /*
@@ -71,6 +72,7 @@ export async function search(query: string, lang: Lang): Promise<SearchResult> {
         headline: true,
         city: true,
         authorComment: true,
+        publicComment: true,
         violationType: { select: { slug: true } },
       },
       orderBy: { createdAt: "desc" },
@@ -83,8 +85,10 @@ export async function search(query: string, lang: Lang): Promise<SearchResult> {
     }),
   ]);
 
+  // По публичному тексту, а не по исходному: иначе убранный с сайта телефон
+  // подбирался бы поиском — случай находится, значит номер в нём был.
   const cases: SearchHit[] = reports
-    .filter((row) => hit(needle, row.headline, row.city, row.authorComment))
+    .filter((row) => hit(needle, row.headline, row.city, publicCommentOf(row)))
     .slice(0, PER_GROUP)
     .map((row) => {
       const text = dict.violations[row.violationType.slug as keyof typeof dict.violations];

@@ -1,7 +1,8 @@
 import { db } from "@/lib/db";
-import { markersOf } from "@/lib/highlight";
+import { hasMarks, markersOf } from "@/lib/highlight";
 import { REPORT_STATUS } from "@/lib/enums";
 import { hostFromUrl } from "@/lib/format";
+import { publicCommentOf } from "@/lib/public-comment";
 import type { ViolationSlug } from "@/lib/i18n";
 import type { Lang } from "@/lib/i18n/languages";
 import { translateTexts } from "./text-translation";
@@ -47,7 +48,8 @@ export type CaseDetail = CaseListItem & {
   /** Рекомендация по терминологии. Пусто — поводов не нашлось. */
   terminology: string | null;
   link: string | null;
-  authorComment: string | null;
+  /** Рассказ заявителя в публичном варианте, см. lib/public-comment.ts. */
+  comment: string | null;
   moderatorComment: string | null;
   /*
     Разбор модели — теперь и на публичной странице, по решению проекта.
@@ -164,17 +166,23 @@ export async function loadCase(publicId: string, lang?: Lang): Promise<CaseDetai
 
   if (!row) return null;
 
+  const comment = publicCommentOf(row);
+  const ai = assessmentOf(row);
+  // Приметы — цитаты из исходного рассказа. Те, которых в публичном тексте
+  // нет, наружу не отдаём: в них могло остаться ровно то, что вырезали.
+  if (ai) ai.markers = ai.markers.filter((marker) => comment && hasMarks(comment, [marker]));
+
   const detail: CaseDetail = {
     ...toListItem(row),
     attachments: row.attachments.map(withQr),
     happenedAt: row.happenedAt,
     terminology: row.aiTerminology,
     link: row.mediaLink,
-    authorComment: row.authorComment,
+    comment,
     moderatorComment: row.moderatorComment,
     basis:
       row.aiBasis === "image" || row.aiBasis === "link" ? row.aiBasis : "story",
-    ai: assessmentOf(row),
+    ai,
   };
   if (lang) await localizeCase(detail, lang);
   return detail;

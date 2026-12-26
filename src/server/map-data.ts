@@ -1,5 +1,6 @@
 import { db } from "@/lib/db";
 import { REPORT_STATUS } from "@/lib/enums";
+import { publicCommentOf } from "@/lib/public-comment";
 import { KG_REGIONS, regionCenter } from "@/lib/regions";
 import type { Lang } from "@/lib/i18n/languages";
 
@@ -83,7 +84,7 @@ export async function loadMapCases(lang: Lang): Promise<MapData> {
       region:
         KG_REGIONS.find((region) => region.code === row.regionCode)?.name[lang] ??
         null,
-      text: snippet(row.authorComment) ?? snippet(row.moderatorComment),
+      text: snippet(publicCommentOf(row)) ?? snippet(row.moderatorComment),
       createdAt: row.createdAt.toISOString(),
       imageId: row.attachments[0]?.id ?? null,
     });

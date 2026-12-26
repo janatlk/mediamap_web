@@ -2,6 +2,7 @@ import { db } from "@/lib/db";
 import { REPORT_STATUS } from "@/lib/enums";
 import { decodeEntities, formatDate } from "@/lib/format";
 import { getDictionary, violationText, type Lang } from "@/lib/i18n";
+import { publicCommentOf } from "@/lib/public-comment";
 import { splitPublisher } from "@/server/news-data";
 
 /*
@@ -81,6 +82,7 @@ export async function findMaterials(question: string, lang: Lang): Promise<Mater
         headline: true,
         city: true,
         authorComment: true,
+        publicComment: true,
         happenedAt: true,
         createdAt: true,
         violationType: { select: { slug: true } },
@@ -101,7 +103,7 @@ export async function findMaterials(question: string, lang: Lang): Promise<Mater
       return {
         row,
         type,
-        score: score(keys, row.headline, row.city, row.authorComment, type),
+        score: score(keys, row.headline, row.city, publicCommentOf(row), type),
       };
     })
     .filter((item) => item.score > 0)

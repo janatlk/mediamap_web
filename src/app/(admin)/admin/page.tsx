@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import CaseFiles from "@/components/admin/CaseFiles";
+import PublicComment from "@/components/admin/PublicComment";
 import Marked from "@/components/report/Marked";
 import { REPORT_CHANNEL, REPORT_STATUS } from "@/lib/enums";
 import { formatDate } from "@/lib/format";
@@ -241,6 +242,15 @@ function Report({ row, filter, saved }: { row: ReportRow; filter: Filter; saved:
         {/* Рассказ заявителя с подсвеченными цитатами модели: видно, за
             какие куски она зацепилась, без чтения разбора целиком. */}
         <Marked text={row.story ?? ""} markers={row.markers} />
+        {/* Рассказ выше — как прислан. Сказать, что на сайте стоит другое,
+            надо здесь же: форма у решённого свёрнута. */}
+        {row.story && row.publicStory !== null ? (
+          <p className="note">
+            {row.publicStory
+              ? "Это исходный текст. Для сайта он отредактирован — см. «Рассказ на сайте» в форме."
+              : "Это исходный текст. На сайте рассказ не показывается."}
+          </p>
+        ) : null}
 
         {/* Ссылка и файлы заявителя — сразу под его словами: это часть
             заявления, а не приложение к разбору ИИ. */}
@@ -583,6 +593,10 @@ function Decide({ row, filter }: { row: ReportRow; filter: Filter }) {
   return (
     <footer>
       <form id={formId(row)}>
+        {/* Enter в однострочном поле нажимает первую кнопку формы — а это
+            «Подтвердить и опубликовать». Первой ставим выключенную: по
+            правилам HTML форма тогда по Enter не отправляется вовсе. */}
+        <button type="submit" disabled hidden style={{ display: "none" }} />
         <input type="hidden" name="id" value={row.id} />
         {/* Куда вернуться после сохранения: в тот же список и поиск. */}
         <input type="hidden" name="listStatus" value={String(filter.status)} />
@@ -665,6 +679,16 @@ function Decide({ row, filter }: { row: ReportRow; filter: Filter }) {
             placeholder="Что произошло, одной строкой"
           />
         </p>
+
+        {/* Рассказа нет — и править для сайта нечего. key — чтобы после
+            сохранения поле и подсказка под ним начинали с нового текста. */}
+        {row.story ? (
+          <PublicComment
+            key={row.publicStory ?? row.story}
+            id={`public-${row.id}`}
+            text={row.publicStory ?? row.story}
+          />
+        ) : null}
 
         {/* Текст ИИ у решённого правится здесь, в «Изменить решение». У
             ждущего поле стоит прямо в «Разборе ИИ» выше и относится к этой

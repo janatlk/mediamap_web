@@ -192,7 +192,7 @@ export default async function CasePage({
           нарушения нужен как доказательство, но не как первое, что читают.
           Пусто — блока нет: подпись без содержимого выглядит недоделкой.
         */}
-        {item.authorComment ? (
+        {item.comment ? (
           <section className="mt-10">
             <h2 className="text-sm text-muted">{words.fromAuthor}</h2>
             <details className="group mt-3 border border-line bg-surface">
@@ -219,13 +219,13 @@ export default async function CasePage({
               */}
               <blockquote className="border-t border-line px-5 py-4 text-base whitespace-pre-line text-muted">
                 <Marked
-                  text={item.authorComment}
+                  text={item.comment}
                   markers={item.ai?.markers ?? []}
                 />
 
                 {/* Подпись к подсветке: без неё цветные куски читаются как
                     случайное выделение, а не как работа модели. */}
-                {hasMarks(item.authorComment, item.ai?.markers ?? []) ? (
+                {hasMarks(item.comment, item.ai?.markers ?? []) ? (
                   <span className="mt-3 block text-xs text-muted">
                     {dict.assessment.markersTitle}
                   </span>
