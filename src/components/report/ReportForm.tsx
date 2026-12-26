@@ -284,6 +284,13 @@ export default function ReportForm({ dict, lang, types }: Props) {
       }).format(new Date(`${day}T00:00:00Z`))
     : null;
 
+  /*
+    Согласие помним сами. После ответа сервера React сбрасывает форму к
+    исходным значениям, остальные поля возвращает сервер, а галочки в его
+    ответе нет — и она молча снималась.
+  */
+  const [consented, setConsented] = useState(false);
+
   const [local, setLocal] = useState<Record<string, string> | null>(null);
   useEffect(() => setLocal(null), [state]);
 
@@ -498,6 +505,8 @@ export default function ReportForm({ dict, lang, types }: Props) {
             id="consent"
             type="checkbox"
             name="consent"
+            defaultChecked={consented}
+            onChange={(event) => setConsented(event.target.checked)}
             aria-describedby={errorFor("consent") ? "consent-error" : undefined}
             aria-required="true"
             aria-invalid={errorFor("consent") ? true : undefined}

@@ -13,13 +13,19 @@ import { LIMITS } from "./src/lib/attachment-rules";
   это ничего не стоит, но при настоящей нагрузке загрузку надо будет увести
   на отдельный адрес и писать её потоком мимо действия.
 */
+const BODY_LIMIT = `${Math.round(LIMITS.TOTAL_BYTES / (1024 * 1024))}mb` as const;
+
 const nextConfig: NextConfig = {
   // Не рассказываем в каждом ответе, на чём сделан сайт.
   poweredByHeader: false,
   experimental: {
     serverActions: {
-      bodySizeLimit: `${Math.round(LIMITS.TOTAL_BYTES / (1024 * 1024))}mb`,
+      bodySizeLimit: BODY_LIMIT,
     },
+    // Второй, отдельный потолок: запрос идёт через src/proxy.ts, а там Next
+    // молча обрезает тело на десяти мегабайтах — и форма падала с ошибкой
+    // 500, стоило приложить два-три снимка с телефона.
+    proxyClientMaxBodySize: BODY_LIMIT,
   },
 };
 

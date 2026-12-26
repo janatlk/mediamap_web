@@ -367,6 +367,7 @@ const ky: typeof ru = {
     filesPastedName: "Скриншот",
     filesWrongType: "Мындай файлдарды кабыл албайбыз — сүрөт жана видео гана",
     filesTooMany: "{n} файлдан ашык тиркөөгө болбойт",
+    filesOverTotal: "Тиркелген жок: файлдар чогуу {total} МБ ашат",
     filesLimits: "{files} чейин: сүрөт жана видео",
     filesChosen: "Тандалды",
     filesRemove: "Алып салуу",

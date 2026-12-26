@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ImageDown, Paperclip, X } from "lucide-react";
 
 import { ACCEPT, LIMITS, megabytes, ruleFor } from "@/lib/attachment-rules";
 import type { Dictionary, Lang } from "@/lib/i18n";
+import { pickFiles, type Refusal } from "./pick-files";
 
 /*
   Выбор снимков и записей.
@@ -45,10 +46,6 @@ const readable = (bytes: number, lang: Lang): string => {
   })} МБ`;
 };
 
-/** Один и тот же файл, приложенный дважды. */
-const same = (a: File, b: File) =>
-  a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
-
 /**
  * Имя для снимка из буфера.
  *
@@ -77,49 +74,56 @@ export default function FilePicker({ dict, lang }: Props) {
   /** Сколько раз курсор с файлом вошёл в элементы страницы. См. ниже. */
   const depth = useRef(0);
 
-  // Единственный источник правды — input: его читает сервер. Состояние
-  // только повторяет содержимое, чтобы было что показать.
-  const sync = (next: File[]) => {
-    const box = new DataTransfer();
-    next.forEach((file) => box.items.add(file));
-    if (input.current) input.current.files = box.files;
-    setFiles(next);
+  const withLimits = (text: string) =>
+    text
+      .replace("{files}", String(LIMITS.FILES))
+      .replace("{image}", String(megabytes(LIMITS.IMAGE_BYTES)))
+      .replace("{video}", String(megabytes(LIMITS.VIDEO_BYTES)))
+      .replace("{total}", String(megabytes(LIMITS.TOTAL_BYTES)));
+
+  const refusals: Record<Refusal, string> = {
+    wrongType: page.filesWrongType,
+    tooBig: withLimits(page.errors.fileTooBig),
+    tooMany: page.filesTooMany.replace("{n}", String(LIMITS.FILES)),
+    tooHeavy: withLimits(page.filesOverTotal),
   };
+
+  /*
+    Сервер читает input, человек — список под ним, и расходиться им нельзя.
+
+    Поэтому перекладываем файлы в input после каждой отрисовки, а не только
+    при выборе. Input меняется и мимо нас: диалог заменяет его содержимое ещё
+    до onChange, даже если выбрали повтор или негодный файл, а React после
+    ответа сервера сбрасывает всю форму. Список при этом оставался на экране,
+    и повторная отправка уходила без доказательств.
+
+    Именно layout-эффект: он идёт сразу после сброса формы, в том же
+    обновлении, и отправить пустой input между ними нельзя.
+  */
+  useLayoutEffect(() => {
+    const box = new DataTransfer();
+    files.forEach((file) => box.items.add(file));
+    if (input.current) input.current.files = box.files;
+  });
 
   /*
     Общий вход для всех трёх способов.
 
-    Здесь же отбор по типу. Диалог выбора файлов фильтрует сам, а
+    Здесь же отбор. Диалог выбора файлов фильтрует по типу сам, а
     перетаскивание и буфер — нет: туда прилетает что угодно, вплоть до PDF и
     ярлыков. Без отбора такое молча уезжало бы на сервер и возвращалось
     ошибкой уже после отправки; теперь отказ виден сразу и рядом с кнопкой.
   */
   const add = (incoming: File[] | FileList | null, rename?: string) => {
-    if (!incoming) return;
-
-    const arriving = Array.from(incoming).filter((file) => file.size > 0);
-    if (arriving.length === 0) return;
-
-    const good = arriving.filter((file) => ruleFor(file.type));
-    const wrongType = arriving.length - good.length;
-
-    const fresh = good
-      .filter((file) => !files.some((have) => same(have, file)))
-      .map((file) => (rename ? named(file, rename) : file));
-
-    const room = Math.max(0, LIMITS.FILES - files.length);
-    const taken = fresh.slice(0, room);
-    const overflow = fresh.length - taken.length;
-
-    if (taken.length > 0) sync([...files, ...taken]);
-
-    setRefused(
-      wrongType > 0
-        ? page.filesWrongType
-        : overflow > 0
-          ? page.filesTooMany.replace("{n}", String(LIMITS.FILES))
-          : null,
+    const arriving = Array.from(incoming ?? []).map((file) =>
+      rename ? named(file, rename) : file,
     );
+    const next = pickFiles(files, arriving);
+
+    // Набор — всегда новый массив, даже если ничего не взяли: отрисовка
+    // нужна, чтобы вернуть в input то, что стёр диалог.
+    setFiles(next.files);
+    setRefused(next.refused && refusals[next.refused]);
   };
 
   /*
@@ -203,10 +207,7 @@ export default function FilePicker({ dict, lang }: Props) {
 
   const total = files.reduce((sum, file) => sum + file.size, 0);
 
-  const limits = page.filesLimits
-    .replace("{files}", String(LIMITS.FILES))
-    .replace("{image}", String(megabytes(LIMITS.IMAGE_BYTES)))
-    .replace("{video}", String(megabytes(LIMITS.VIDEO_BYTES)));
+  const limits = withLimits(page.filesLimits);
 
   return (
     <div>
@@ -290,7 +291,7 @@ export default function FilePicker({ dict, lang }: Props) {
                 type="button"
                 onClick={() => {
                   setRefused(null);
-                  sync(files.filter((_, at) => at !== index));
+                  setFiles(files.filter((_, at) => at !== index));
                 }}
                 aria-label={`${page.filesRemove}: ${file.name}`}
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xs border border-border transition-colors hover:bg-surface"

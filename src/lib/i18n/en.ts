@@ -389,6 +389,7 @@ const en = {
     filesPastedName: "Screenshot",
     filesWrongType: "We do not accept files of this kind — photos and video only",
     filesTooMany: "You cannot attach more than {n} files",
+    filesOverTotal: "Not attached: together the files weigh more than {total} MB",
     filesLimits: "Up to {files}: photos and video",
     filesChosen: "Chosen",
     filesRemove: "Remove",

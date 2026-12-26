@@ -437,6 +437,7 @@ const ru = {
     filesPastedName: "Снимок",
     filesWrongType: "Такие файлы мы не принимаем — только фото и видео",
     filesTooMany: "Больше {n} файлов приложить нельзя",
+    filesOverTotal: "Не приложили: вместе файлы тяжелее {total} МБ",
     filesLimits: "До {files}: фото и видео",
     filesChosen: "Выбрано",
     filesRemove: "Убрать",
