@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -7,9 +8,10 @@ import sharp from "sharp";
 
 import type { Prisma } from "@/generated/prisma";
 import { db } from "@/lib/db";
+import { ruleFor } from "@/lib/attachment-rules";
 import { ATTACHMENT_KIND } from "@/lib/enums";
 import { mlServiceUrl } from "./ml-service";
-import { filePath, put, remove } from "./storage";
+import { adopt, ensureTempDir, filePath, put, remove, tempFile } from "./storage";
 
 /*
   Размытие личных данных на приложенных снимках.
@@ -29,6 +31,9 @@ import { filePath, put, remove } from "./storage";
   Автоматика — черновик: в панели проверяющий видит прямоугольники, правит
   их и только потом открывает снимок. Посетитель получает только копию,
   оригинал остаётся сотрудникам и самому заявителю.
+
+  У видео картинку не трогаем, но и его посетитель получает копией — без
+  метаданных: телефон пишет в файл координаты съёмки (см. cleanVideo).
 */
 
 export type Box = [number, number, number, number];
@@ -200,11 +205,86 @@ async function patch(base: Buffer, left: number, top: number, width: number, hei
   return { input, left, top };
 }
 
+/*
+  Видео без метаданных.
+
+  Поток не пережимаем (-c copy): качество прежнее, а работа сводится к
+  переписыванию файла. Поворот портретного видео лежит не в метаданных, а в
+  матрице дорожки, и при копировании остаётся на месте.
+*/
+const CONTAINERS: Record<string, { demuxer: string; muxer: string }> = {
+  "video/mp4": { demuxer: "mov", muxer: "mp4" },
+  "video/quicktime": { demuxer: "mov", muxer: "mov" },
+  "video/webm": { demuxer: "matroska", muxer: "webm" },
+};
+
+/** Аргументы ffmpeg для чистой копии. null — такой тип видео не принимаем. */
+export function cleanVideoArgs(
+  mime: string,
+  source: string,
+  target: string,
+  audio = "0:a?",
+): string[] | null {
+  const container = CONTAINERS[mime];
+  if (!container) return null;
+
+  return [
+    "-nostdin", "-y", "-loglevel", "error",
+    // Тип файла назвал приславший. Формат задаём сами и пускаем только к
+    // диску: под видом mp4 мог приехать плейлист, который уводит ffmpeg
+    // читать чужие адреса и файлы сервера.
+    "-protocol_whitelist", "file", "-f", container.demuxer, "-i", source,
+    // Только картинка и звук. Дорожки данных не берём: телефоны и камеры
+    // пишут туда координаты по ходу съёмки. Большая V — без вложенной
+    // обложки: это отдельный JPEG, и у него бывает собственный EXIF.
+    "-map", "0:V", "-map", audio,
+    "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1",
+    "-c", "copy",
+    // Оглавление в начало: иначе браузер ждёт конца файла, чтобы начать.
+    ...(container.muxer === "webm" ? [] : ["-movflags", "+faststart"]),
+    "-f", container.muxer, target,
+  ];
+}
+
+const VIDEO_TIMEOUT = 60_000;
+
+function ffmpeg(args: string[]): Promise<boolean> {
+  return new Promise((done) => {
+    const child = spawn("ffmpeg", args, { stdio: "ignore" });
+    const timer = setTimeout(() => child.kill("SIGKILL"), VIDEO_TIMEOUT);
+    child.on("error", () => {
+      clearTimeout(timer);
+      done(false);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      done(code === 0);
+    });
+  });
+}
+
+/**
+ * Пишет в target копию видео без метаданных. false — не вышло.
+ *
+ * Вторая попытка — только с первой звуковой дорожкой: новые айфоны кладут
+ * рядом с обычным звуком пространственный, ffmpeg его не знает и
+ * отказывается от всего файла. Браузер играет всё равно первую.
+ */
+export async function cleanVideo(mime: string, source: string, target: string): Promise<boolean> {
+  for (const audio of ["0:a?", "0:a:0?"]) {
+    const args = cleanVideoArgs(mime, source, target, audio);
+    if (!args) return false;
+    if (await ffmpeg(args)) return true;
+  }
+  return false;
+}
+
 /** Условие, при котором запись ещё в силе: снимок с тех пор не меняли. */
 type Guard = Pick<Prisma.AttachmentWhereInput, "redactBoxes" | "redactBy" | "redactedAt">;
 
 /*
-  Подменяет публичную копию: новый файл → строка в базе → удаление старого.
+  Подменяет публичную копию: новый файл (он уже в хранилище, под key) →
+  строка в базе → удаление старого.
   Порядок важен: оборвись всё посередине, останется лишний файл, а не
   строка, ведущая в пустоту.
 
@@ -215,11 +295,10 @@ type Guard = Pick<Prisma.AttachmentWhereInput, "redactBoxes" | "redactBy" | "red
 */
 async function swapCopy(
   id: string,
-  copy: Buffer,
+  key: string,
   guard: Guard = {},
   data: Prisma.AttachmentUpdateManyMutationInput = {},
 ): Promise<boolean> {
-  const key = await put(copy, "jpg");
   try {
     for (;;) {
       const row = await db.attachment.findFirst({ where: { id, ...guard }, select: { redactKey: true } });
@@ -258,7 +337,7 @@ export async function applyBoxes(
   const file = await db.attachment.findUnique({ where: { id }, select: { key: true } });
   if (!file) return false;
 
-  return swapCopy(id, await render(filePath(file.key), boxes), guard, {
+  return swapCopy(id, await put(await render(filePath(file.key), boxes), "jpg"), guard, {
     redactBoxes: JSON.stringify(boxes),
     redactedAt: new Date(),
     redactBy: by,
@@ -292,7 +371,24 @@ export async function regenerateCopy(id: string, { apply = false } = {}): Promis
   if (!apply) return "changed";
 
   // Пока рисовали, прямоугольники могли поправить — тогда копия устарела.
-  return (await swapCopy(id, copy, { redactBoxes: file.redactBoxes })) ? "changed" : "skipped";
+  return (await swapCopy(id, await put(copy, "jpg"), { redactBoxes: file.redactBoxes })) ? "changed" : "skipped";
+}
+
+/** Делает видео копию без метаданных и записывает её ключ. */
+async function makeVideoCopy(id: string, file: { key: string; mime: string }): Promise<void> {
+  const rule = ruleFor(file.mime);
+  if (!rule) return;
+
+  await ensureTempDir();
+  const temp = tempFile(randomUUID());
+  try {
+    if (!(await cleanVideo(file.mime, filePath(file.key), temp))) {
+      throw new Error("ffmpeg не справился или не установлен");
+    }
+    await swapCopy(id, await adopt(temp, rule.ext));
+  } finally {
+    await rm(temp, { force: true });
+  }
 }
 
 const making = new Map<string, Promise<string | null>>();
@@ -304,20 +400,24 @@ const making = new Map<string, Promise<string | null>>();
  * Для таких строк рисуем её при первом обращении: иначе между выкладкой и
  * запуском scripts/regenerate-redacted.ts эти снимки пропали бы с сайта.
  * Одновременные запросы ждут одну и ту же работу, а не рисуют каждый свою.
+ *
+ * Видео копируем так же, при первом обращении. Для него непустой redactKey
+ * значит «метаданные сняты», а не «размыто»: redactBoxes остаётся пустым.
  */
 export function publicCopy(id: string): Promise<string | null> {
   const running = making.get(id);
   if (running) return running;
 
   const work = (async () => {
-    const select = { redactKey: true } as const;
+    const select = { redactKey: true, kind: true, key: true, mime: true } as const;
     const file = await db.attachment.findUnique({ where: { id }, select });
     if (!file || file.redactKey) return file?.redactKey ?? null;
-    await regenerateCopy(id, { apply: true });
+    if (file.kind === ATTACHMENT_KIND.VIDEO) await makeVideoCopy(id, file);
+    else await regenerateCopy(id, { apply: true });
     return (await db.attachment.findUnique({ where: { id }, select }))?.redactKey ?? null;
   })()
     .catch((error) => {
-      console.error(`размытие: не вышла копия файла ${id}`, error);
+      console.error(`публичная копия: не вышла для файла ${id}`, error);
       return null;
     })
     .finally(() => making.delete(id));

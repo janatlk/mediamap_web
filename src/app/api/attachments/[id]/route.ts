@@ -1,11 +1,13 @@
+import { stat } from "node:fs/promises";
+
 import { NextResponse, type NextRequest } from "next/server";
-import { Readable } from "node:stream";
 
 import { currentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { ATTACHMENT_KIND, isStaff, REPORT_STATUS } from "@/lib/enums";
+import { PRIVATE_CACHE, PUBLIC_CACHE, sendFile } from "@/server/fund-send";
 import { publicCopy } from "@/server/redact";
-import { read } from "@/server/storage";
+import { filePath } from "@/server/storage";
 
 /*
   Раздача приложенных файлов.
@@ -44,6 +46,9 @@ type Params = { params: Promise<{ id: string }> };
   вовсе: лучше пустое место на странице, чем чьё-то имя. То же, если копии
   нет и сделать её не вышло: в оригинале остаются EXIF и координаты съёмки,
   даже когда размывать на нём нечего.
+
+  Видео не размываем, но правило то же: посетителю — копия без метаданных
+  (в них координаты съёмки), а не вышла копия — 404.
 */
 
 export async function GET(request: NextRequest, { params }: Params) {
@@ -55,7 +60,6 @@ export async function GET(request: NextRequest, { params }: Params) {
       key: true,
       kind: true,
       mime: true,
-      size: true,
       public: true,
       report: { select: { status: true, receiptToken: true } },
     },
@@ -71,41 +75,23 @@ export async function GET(request: NextRequest, { params }: Params) {
 
   // Своим — оригинал, если они не просят посмотреть глазами посетителя.
   if (insider && !wantsPublic) {
-    return send(read(file.key), file.mime, file.size, "private, no-store");
+    return send(request, file.key, file.mime, PRIVATE_CACHE);
   }
 
-  // Посетителю (и предпросмотру) у снимка — только разобранная версия.
-  // Оригиналом уходит только то, что точно видео: всё незнакомое — как снимок.
-  const cache = published && !insider ? PUBLIC : "private, no-store";
-  if (file.kind !== ATTACHMENT_KIND.VIDEO) {
-    const key = await publicCopy(id);
-    if (!key) return new NextResponse(null, { status: 404 });
-    return send(read(key), "image/jpeg", null, cache);
-  }
+  // Посетителю (и предпросмотру) — только копия, оригинал не уходит никогда.
+  const key = await publicCopy(id);
+  if (!key) return new NextResponse(null, { status: 404 });
 
-  return send(read(file.key), file.mime, file.size, cache);
+  // Копия видео — в том же контейнере, что оригинал; копия снимка — всегда JPEG.
+  const type = file.kind === ATTACHMENT_KIND.VIDEO ? file.mime : "image/jpeg";
+  return send(request, key, type, published && !insider ? PUBLIC_CACHE : PRIVATE_CACHE);
 }
 
-const PUBLIC = "public, max-age=3600";
-
-function send(
-  body: ReturnType<typeof read>,
-  type: string,
-  size: number | null,
-  cache: string,
-): NextResponse {
-  // Node отдаёт свой ReadableStream, а Response ждёт браузерный. Это один
-  // и тот же поток, расходятся только описания типов.
-  const stream = Readable.toWeb(body) as unknown as ReadableStream;
-  return new NextResponse(stream, {
-    headers: {
-      "Content-Type": type,
-      ...(size ? { "Content-Length": String(size) } : {}),
-      "Cache-Control": cache,
-      // Браузер не должен угадывать тип сам: угаданный HTML он выполнит.
-      "X-Content-Type-Options": "nosniff",
-    },
-  });
+/** Отдаёт файл из хранилища, по запросу — кусками: без Range видео на айфоне не играет. */
+async function send(request: NextRequest, key: string, type: string, cache: string) {
+  const file = await stat(filePath(key)).catch(() => null);
+  if (!file) return new NextResponse(null, { status: 404 });
+  return sendFile({ key, type, size: file.size, range: request.headers.get("range"), cache });
 }
 
 function hasReceipt(

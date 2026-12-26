@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 /*
@@ -58,10 +58,29 @@ export async function ensureTempDir(): Promise<void> {
 /** Переносит догруженный временный файл в хранилище и возвращает ключ. */
 export async function adopt(temp: string, ext: string): Promise<string> {
   const key = makeKey(ext);
+  await moveTo(temp, key);
+  return key;
+}
+
+/**
+ * Переносит временный файл под заранее известный ключ.
+ *
+ * Переименование мгновенное: читающий видит либо готовый файл, либо
+ * никакого, но не половину.
+ */
+export async function moveTo(temp: string, key: string): Promise<void> {
   const target = resolve(key);
   await mkdir(path.dirname(target), { recursive: true });
   await rename(temp, target);
-  return key;
+}
+
+/** Размер файла в байтах. null — файла нет. */
+export async function sizeOf(key: string): Promise<number | null> {
+  try {
+    return (await stat(resolve(key))).size;
+  } catch {
+    return null;
+  }
 }
 
 /**

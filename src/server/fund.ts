@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -19,7 +20,8 @@ import {
   type FundLink,
   type Picked,
 } from "@/lib/fund-rules";
-import { adopt, filePath, put, remove } from "./storage";
+import { cleanVideo } from "./redact";
+import { adopt, ensureTempDir, filePath, moveTo, put, remove, sizeOf, tempFile } from "./storage";
 
 /*
   Раздел фонда «Медиа Консалт»: проекты, их файлы, команда, контакты.
@@ -384,6 +386,99 @@ async function photoCopies(source: string, ext: string): Promise<Copies> {
   }
 }
 
+// --- файл для посетителя ---------------------------------------------------
+
+type Stored = { kind: string; mime: string; key: string; name: string };
+export type PublicFile = { key: string; mime: string; name: string; size: number };
+
+const isHeic = (mime: string) => mime === "image/heic" || mime === "image/heif";
+
+/*
+  Где лежит копия без метаданных: рядом с оригиналом, 9f8e….jpg →
+  9f8e….public.jpg. Имя выводится из ключа, поэтому отдельная колонка в базе
+  не нужна. null — копия не положена: документы отдаём как есть.
+*/
+export function publicKeyOf(file: Pick<Stored, "kind" | "mime" | "key">): string | null {
+  if (file.kind !== FUND_KIND.IMAGE && file.kind !== FUND_KIND.VIDEO) return null;
+  const { dir, name, ext } = path.posix.parse(file.key);
+  return path.posix.join(dir, `${name}.public${isHeic(file.mime) ? ".jpg" : ext}`);
+}
+
+/*
+  Фотография в полном размере, но без EXIF: sharp метаданные не переносит,
+  если его об этом не просить. Поворот из EXIF применяем к самой картинке.
+  HEIC отдаём как JPEG: записать HEIC обратно нечем.
+*/
+async function cleanPhoto(mime: string, source: string, target: string): Promise<boolean> {
+  let input = source;
+  let scratch: string | null = null;
+  try {
+    if (isHeic(mime)) {
+      scratch = await mkdtemp(path.join(tmpdir(), "fund-heic-"));
+      input = path.join(scratch, "photo.jpg");
+      if (!(await heicToJpeg(source, input))) return false;
+    }
+    const image = sharp(input, { animated: mime === "image/gif", failOn: "none" }).rotate();
+    if (mime === "image/png") image.png();
+    else if (mime === "image/webp") image.webp({ quality: 92 });
+    else if (mime === "image/gif") image.gif();
+    else image.jpeg({ quality: 92 });
+    await image.toFile(target);
+    return true;
+  } finally {
+    if (scratch) await rm(scratch, { recursive: true, force: true });
+  }
+}
+
+const cleaning = new Map<string, Promise<boolean>>();
+
+/** Делает копию под ключом key. Одновременные запросы ждут одну работу. */
+function makePublic(file: Stored, key: string): Promise<boolean> {
+  const running = cleaning.get(key);
+  if (running) return running;
+
+  const work = (async () => {
+    await ensureTempDir();
+    const temp = tempFile(randomUUID());
+    try {
+      const clean = file.kind === FUND_KIND.VIDEO ? cleanVideo : cleanPhoto;
+      if (!(await clean(file.mime, filePath(file.key), temp))) {
+        throw new Error("ffmpeg не справился или не установлен");
+      }
+      await moveTo(temp, key);
+      return true;
+    } finally {
+      await rm(temp, { force: true });
+    }
+  })()
+    .catch((error) => {
+      console.error(`фонд: не вышла копия без метаданных для ${file.key}`, error);
+      return false;
+    })
+    .finally(() => cleaning.delete(key));
+
+  cleaning.set(key, work);
+  return work;
+}
+
+/**
+ * Файл проекта для посетителя: фото и видео — копией без метаданных, она
+ * делается при первом обращении. null — копии нет: оригинал вместо неё не
+ * отдаём, в нём могут быть координаты съёмки.
+ */
+export async function publicFile(file: Stored): Promise<PublicFile | null> {
+  const key = publicKeyOf(file);
+  const from = key ?? file.key;
+
+  let size = await sizeOf(from);
+  if (size === null && key && (await makePublic(file, key))) size = await sizeOf(from);
+  if (size === null) return null;
+
+  return isHeic(file.mime)
+    ? { key: from, size, mime: "image/jpeg", name: file.name.replace(/\.[^.]*$/, "") + ".jpg" }
+    : { key: from, size, mime: file.mime, name: file.name };
+}
+
 /*
   HEIC → JPEG.
 
@@ -525,20 +620,28 @@ async function dropKeys(keys: (string | null)[]) {
   await Promise.all(keys.filter((key): key is string => !!key).map((key) => remove(key)));
 }
 
+/** Всё, что лежит в хранилище ради одного файла проекта. */
+const keysOf = (file: Stored & { previewKey: string | null; thumbKey: string | null }) => [
+  file.key,
+  file.previewKey,
+  file.thumbKey,
+  publicKeyOf(file),
+];
+
 export async function deleteProjectFile(id: string): Promise<number | null> {
   const file = await db.fundFile.findUnique({ where: { id } });
   if (!file) return null;
 
   await db.fundFile.delete({ where: { id } });
   await db.fundProject.updateMany({ where: { coverId: id }, data: { coverId: null } });
-  await dropKeys([file.key, file.previewKey, file.thumbKey]);
+  await dropKeys(keysOf(file));
   return file.projectId;
 }
 
 export async function deleteProject(id: number): Promise<void> {
   const files = await db.fundFile.findMany({ where: { projectId: id } });
   await db.fundProject.delete({ where: { id } }).catch(() => {});
-  await dropKeys(files.flatMap((file) => [file.key, file.previewKey, file.thumbKey]));
+  await dropKeys(files.flatMap(keysOf));
 }
 
 /** Сдвигает файл на место выше или ниже среди файлов проекта. */

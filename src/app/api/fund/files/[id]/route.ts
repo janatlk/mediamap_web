@@ -4,6 +4,7 @@ import { currentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { canEditContent } from "@/lib/enums";
 import { FUND_KIND } from "@/lib/fund-rules";
+import { publicFile } from "@/server/fund";
 import { PRIVATE_CACHE, PUBLIC_CACHE, sendFile } from "@/server/fund-send";
 
 /*
@@ -15,6 +16,10 @@ import { PRIVATE_CACHE, PUBLIC_CACHE, sendFile } from "@/server/fund-send";
   ?v=preview и ?v=thumb — уменьшенные копии фотографии (у видео preview —
   кадр-обложка). Без параметра — сам файл: видео играет во вкладке,
   остальное скачивается под своим именем.
+
+  Фото и видео посетитель получает копией без метаданных: в оригинале с
+  телефона записано, где снимали. Оригинал отдаётся только редактору. Не
+  вышла копия — 404.
 */
 
 export const dynamic = "force-dynamic";
@@ -30,11 +35,11 @@ export async function GET(request: NextRequest, { params }: Params) {
   if (!file) return new NextResponse(null, { status: 404 });
 
   const published = file.project.published;
-  if (!published) {
-    const user = await currentUser();
-    if (!user || !canEditContent(user.role)) return new NextResponse(null, { status: 404 });
-  }
-  const cache = published ? PUBLIC_CACHE : PRIVATE_CACHE;
+  const user = await currentUser();
+  const editor = user !== null && canEditContent(user.role);
+  if (!published && !editor) return new NextResponse(null, { status: 404 });
+  // Ответ редактору может быть оригиналом — в общий кэш ему нельзя.
+  const cache = editor ? PRIVATE_CACHE : PUBLIC_CACHE;
 
   const variant = request.nextUrl.searchParams.get("v");
   if (variant === "preview" || variant === "thumb") {
@@ -43,14 +48,17 @@ export async function GET(request: NextRequest, { params }: Params) {
     return sendFile({ key, type: "image/webp", cache });
   }
 
+  const sent = editor ? file : await publicFile(file);
+  if (!sent) return new NextResponse(null, { status: 404 });
+
   return sendFile({
-    key: file.key,
-    type: file.mime,
-    size: file.size,
+    key: sent.key,
+    type: sent.mime,
+    size: sent.size,
     range: request.headers.get("range"),
     cache,
     download: file.kind === FUND_KIND.VIDEO && !request.nextUrl.searchParams.has("download")
       ? undefined
-      : file.name,
+      : sent.name,
   });
 }
