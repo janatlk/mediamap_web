@@ -38,10 +38,13 @@ async function main() {
 
   // Повторный запуск меняет пароль, а не падает: это же и способ сбросить
   // забытый пароль, пока нет отдельного восстановления.
+  //
+  // Вместе с паролем закрываем все сессии человека: сбрасывают его и тогда,
+  // когда он утёк, а открытая чужая сессия прожила бы ещё месяц.
   const user = await db.user.upsert({
     where: { email },
     create: { email, name, passwordHash, role: ROLE.ADMIN },
-    update: { passwordHash },
+    update: { passwordHash, sessions: { deleteMany: {} } },
   });
 
   console.log(`Готово: ${user.email}, роль ${user.role}`);

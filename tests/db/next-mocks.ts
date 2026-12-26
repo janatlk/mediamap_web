@@ -14,9 +14,13 @@ export const jar = new Map<string, string>();
 /** Заголовки запроса. Адрес свой у каждого теста — чтобы не упереться в частоту. */
 export const requestHeaders = new Headers();
 
+let address = 0;
+
 export function resetRequest(): void {
   jar.clear();
-  requestHeaders.set("x-forwarded-for", `10.0.0.${Math.floor(Math.random() * 250)}`);
+  // По порядку, а не случайно: совпавший адрес изредка ронял бы тест.
+  address += 1;
+  requestHeaders.set("x-forwarded-for", `10.0.${address >> 8}.${address & 255}`);
 }
 
 export const cookiesMock = async () => ({

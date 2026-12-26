@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { endSession, startSession, verifyPassword } from "@/lib/auth";
 import { isStaff } from "@/lib/enums";
-import { clearAccountLogins, takeLoginSlot } from "./rate-limit";
+import { takeLoginSlot } from "./rate-limit";
 
 // Вход и выход сотрудников.
 
@@ -40,7 +40,8 @@ export async function signIn(
   // В панель по этой форме проходят только сотрудники.
   if (!isStaff(user.role)) return { error: "wrong" };
 
-  clearAccountLogins(email);
+  // Счёт попыток здесь не обнуляем: впереди ещё код с телефона, и считается
+  // он там же. Обнулит его submitCode, когда код подойдёт.
   await startSession(user.id);
   redirect("/admin");
 }

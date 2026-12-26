@@ -226,6 +226,8 @@ const en = {
       emailInvalid: "Check the email address",
       currentWrong: "That is not your current password",
       samePassword: "The new password is the same as the old one",
+      wait: "Too many attempts. Try again in {n} s.",
+      waitMinutes: "Too many attempts. Try again in {n} min.",
       passwordShort: "The password is too short",
       nameLong: "Too long",
       taken: "That email is already taken. Try signing in",

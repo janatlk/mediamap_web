@@ -5,7 +5,7 @@ import { useActionState, useEffect } from "react";
 import { useFormStatus } from "react-dom";
 import { AlertCircle } from "lucide-react";
 
-import { ACCOUNT_LIMITS } from "@/lib/account-schema";
+import { ACCOUNT_LIMITS, accountErrorText } from "@/lib/account-schema";
 import type { Dictionary, Lang } from "@/lib/i18n";
 import { listSaved } from "@/lib/my-reports";
 import {
@@ -74,7 +74,7 @@ export default function AccountForm({
 
   const errorKey = state.error ?? externalError;
   const errorText = errorKey
-    ? (page.errors[errorKey as keyof typeof page.errors] ?? page.errors.wrong)
+    ? accountErrorText(page.errors, errorKey, state.seconds)
     : null;
 
   return (

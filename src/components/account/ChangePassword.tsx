@@ -4,7 +4,7 @@ import { useActionState, useEffect, useRef } from "react";
 import { useFormStatus } from "react-dom";
 import { AlertCircle, KeyRound } from "lucide-react";
 
-import { ACCOUNT_LIMITS } from "@/lib/account-schema";
+import { ACCOUNT_LIMITS, accountErrorText } from "@/lib/account-schema";
 import { isStaff } from "@/lib/enums";
 import type { Dictionary } from "@/lib/i18n";
 import { changePassword, type PasswordState } from "@/server/account-actions";
@@ -35,9 +35,6 @@ export default function ChangePassword({ dict, role }: Props) {
   const min = isStaff(role)
     ? ACCOUNT_LIMITS.STAFF_PASSWORD_MIN
     : ACCOUNT_LIMITS.PASSWORD_MIN;
-
-  const message = (code: string) =>
-    (words.errors as Record<string, string>)[code] ?? words.errors.wrong;
 
   return (
     <details className="mt-10 border-t border-line pt-6">
@@ -75,7 +72,7 @@ export default function ChangePassword({ dict, role }: Props) {
         {state.error ? (
           <p className="mt-3 flex items-start gap-2 text-sm text-signal">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            {message(state.error)}
+            {accountErrorText(words.errors, state.error, state.seconds)}
           </p>
         ) : null}
 

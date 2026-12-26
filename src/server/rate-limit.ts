@@ -113,7 +113,9 @@ export const ASSISTANT_LIMITS: Limits = {
 };
 
 /*
-  Вход в панель. Здесь считаем не вежливость, а перебор пароля: пять
+  Вход по паролю — в панель и в кабинет, счёт у них общий: пароль
+  сотрудника подходит к обеим формам, и с двумя счётчиками подбирать можно
+  было бы вдвое быстрее. Здесь считаем не вежливость, а перебор пароля: пять
   попыток за четверть часа — больше, чем нужно человеку, который ошибся
   раскладкой, и смехотворно мало для подбора. Пауза растёт до часа.
 
@@ -136,9 +138,23 @@ export const ACCOUNT_LOGIN_LIMITS: Limits = {
   forgiveMs: 60 * 60 * 1000,
 };
 
+/*
+  Регистрация. Ограничивать по учётной записи нечего, её ещё нет, — только
+  по адресу: чтобы не заводили аккаунты сотнями и не выясняли по ответу
+  «почта занята», кто у нас есть. Порог вдвое выше, чем у входа: за одним
+  адресом бывает целый класс на занятии или абоненты мобильного оператора.
+*/
+export const REGISTER_LIMITS: Limits = {
+  burst: 10,
+  windowMs: 15 * 60 * 1000,
+  pausesMs: [60 * 1000, 5 * 60 * 1000, 15 * 60 * 1000],
+  forgiveMs: 60 * 60 * 1000,
+};
+
 const hits = new Map<string, Record>();
 const logins = new Map<string, Record>();
 const accountLogins = new Map<string, Record>();
+const registrations = new Map<string, Record>();
 const checks = new Map<string, Record>();
 const questions = new Map<string, Record>();
 
@@ -192,9 +208,15 @@ export async function takeAssistantSlot(): Promise<Decision> {
   return take(questions, ASSISTANT_LIMITS);
 }
 
+/** Можно ли завести с этого адреса ещё один аккаунт. */
+export async function takeRegisterSlot(): Promise<Decision> {
+  return take(registrations, REGISTER_LIMITS);
+}
+
 /**
- * Можно ли ещё раз попробовать войти в панель — с этого адреса и в эту
- * учётную запись. Обе проверки считают попытку сразу.
+ * Можно ли ещё раз попробовать войти — с этого адреса и в эту учётную
+ * запись. Обе проверки считают попытку сразу. Почта — строчными буквами:
+ * иначе у каждого написания был бы свой счёт.
  */
 export async function takeLoginSlot(email: string): Promise<Decision> {
   const byAddress = await take(logins, LOGIN_LIMITS);
@@ -205,9 +227,23 @@ export async function takeLoginSlot(email: string): Promise<Decision> {
   return decision;
 }
 
-/** Удачный вход — счёт по этой записи начинается заново. */
-export function clearAccountLogins(email: string): void {
+/**
+ * Вход состоялся целиком — счёт по этой записи начинается заново.
+ *
+ * У сотрудника «целиком» значит с кодом из телефона, а не после пароля:
+ * иначе тот, кто пароль уже знает, вводил бы его между попытками, обнулял
+ * счёт и перебирал код дальше.
+ *
+ * По адресу возвращаем только последнюю попытку, а не весь счёт. Удачные
+ * входы людей за одним адресом друг другу не мешают, а вход в собственный
+ * аккаунт не стирает подборщику неудачи по чужим.
+ */
+export async function loginSucceeded(email: string): Promise<void> {
   accountLogins.delete(createHash("sha256").update(SALT).update(`login:${email}`).digest("hex"));
+
+  const key = await callerFingerprint();
+  const record = logins.get(key);
+  if (record) logins.set(key, { ...record, times: record.times.slice(0, -1) });
 }
 
 async function take(store: Map<string, Record>, limits: Limits): Promise<Decision> {
@@ -271,7 +307,7 @@ export function decide(
 */
 const sweeper = setInterval(() => {
   const now = Date.now();
-  for (const store of [hits, checks, questions, logins, accountLogins]) sweep(store, now);
+  for (const store of [hits, checks, questions, logins, accountLogins, registrations]) sweep(store, now);
 }, MEMORY_MS);
 
 function sweep(store: Map<string, Record>, now: number): void {

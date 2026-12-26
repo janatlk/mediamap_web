@@ -15,11 +15,12 @@ import {
 } from "@/lib/account-schema";
 import { isStaff } from "@/lib/enums";
 import { langOrDefault } from "@/lib/i18n/languages";
+import { loginSucceeded, takeLoginSlot, takeRegisterSlot } from "./rate-limit";
 
 // Аккаунт заявителя. Дело добровольное: анонимная подача остаётся основным
 // путём, аккаунт лишь даёт историю сообщений на всех устройствах.
 
-export type AccountState = { error?: string; email?: string };
+export type AccountState = { error?: string; email?: string; seconds?: number };
 
 /*
   Кабинет на языке той страницы, с которой пришла форма.
@@ -52,6 +53,11 @@ export async function register(
 
   const { email, password, name } = parsed.data;
 
+  // До обращения к базе: ответ «почта занята» тоже стоит попытки. Опечатки
+  // в форме отсеяны выше и в счёт не идут.
+  const slot = await takeRegisterSlot();
+  if (!slot.ok) return { error: ACCOUNT_ERRORS.wait, seconds: slot.seconds, email };
+
   const existing = await db.user.findUnique({ where: { email } });
   if (existing) return { error: ACCOUNT_ERRORS.taken, email };
 
@@ -82,6 +88,11 @@ export async function signInAccount(
   const email = String(form.get("email") ?? "");
   if (!parsed.success) return { error: ACCOUNT_ERRORS.wrong, email };
 
+  // Тот же счёт, что у входа в панель: пароль сотрудника подходит и сюда,
+  // и без ограничения его подбирали бы здесь.
+  const slot = await takeLoginSlot(parsed.data.email);
+  if (!slot.ok) return { error: ACCOUNT_ERRORS.wait, seconds: slot.seconds, email };
+
   const user = await db.user.findUnique({ where: { email: parsed.data.email } });
 
   // Один ответ на все случаи: нет такого адреса, пароль не тот, вход только
@@ -94,6 +105,8 @@ export async function signInAccount(
     return { error: ACCOUNT_ERRORS.wrong, email };
   }
 
+  // Сотруднику счёт обнулит только верный код с телефона, см. submitCode.
+  if (!isStaff(user.role)) await loginSucceeded(user.email);
   await startSession(user.id);
   redirect(accountHref(form));
 }
@@ -117,7 +130,7 @@ export async function setEmailNotifications(form: FormData): Promise<void> {
   revalidatePath("/[lang]/account", "page");
 }
 
-export type PasswordState = { error?: string; done?: boolean };
+export type PasswordState = { error?: string; done?: boolean; seconds?: number };
 
 /**
  * Смена собственного пароля.
@@ -136,6 +149,9 @@ export async function changePassword(
   const { currentUser } = await import("@/lib/auth");
   const who = await currentUser();
   if (!who) return { error: ACCOUNT_ERRORS.wrong };
+  // Сотрудник без введённого кода — ещё не доказано, что это он. Иначе
+  // угадавший пароль сменил бы его и закрыл хозяину все сессии.
+  if (who.staffPending) redirect("/admin/2fa");
 
   const parsed = passwordChangeSchema.safeParse({
     current: form.get("current") ?? "",
@@ -145,6 +161,11 @@ export async function changePassword(
 
   const user = await db.user.findUnique({ where: { id: who.id } });
   if (!user?.passwordHash) return { error: ACCOUNT_ERRORS.wrong };
+
+  // Текущий пароль здесь тоже можно подбирать — с чужого открытого
+  // ноутбука. Счёт общий со входом.
+  const slot = await takeLoginSlot(user.email);
+  if (!slot.ok) return { error: ACCOUNT_ERRORS.wait, seconds: slot.seconds };
 
   if (!(await verifyPassword(parsed.data.current, user.passwordHash))) {
     return { error: ACCOUNT_ERRORS.currentWrong };
@@ -172,6 +193,9 @@ export async function changePassword(
   await db.session.deleteMany({
     where: { userId: user.id, ...(keep ? { id: { not: keep } } : {}) },
   });
+
+  // Сотруднику счёт обнуляет только код с телефона, см. submitCode.
+  if (!isStaff(user.role)) await loginSucceeded(user.email);
 
   return { done: true };
 }

@@ -6,7 +6,7 @@ import { currentUser, markSessionVerified } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { open } from "@/lib/secret-box";
 import { verifyTotp } from "@/lib/totp";
-import { takeLoginSlot } from "./rate-limit";
+import { loginSucceeded, takeLoginSlot } from "./rate-limit";
 
 // Второй шаг входа в панель: код из приложения на телефоне.
 
@@ -47,6 +47,7 @@ export async function submitCode(_previous: CodeState, form: FormData): Promise<
     },
   });
   await markSessionVerified();
+  await loginSucceeded(user.email);
   // Не redirect: при переходе из серверного действия макет панели не
   // перерисовывается, и человек попадал в панель без меню.
   return { ok: true };
